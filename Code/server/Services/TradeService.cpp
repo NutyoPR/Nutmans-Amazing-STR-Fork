@@ -31,7 +31,6 @@ namespace
 {
 constexpr uint64_t kTradeInviteDurationMs = 15000;
 constexpr uint32_t kTradeFinalizeCountdownMs = 4000;
-constexpr uint64_t kCountdownBroadcastIntervalMs = 200;
 }
 
 TradeService::TradeService(World& aWorld, entt::dispatcher& aDispatcher) noexcept
@@ -88,12 +87,6 @@ void TradeService::OnUpdate(const UpdateEvent&) noexcept
             pSession->CountdownActive = false;
             finalizeSessions.push_back(id);
             continue;
-        }
-
-        if (cCurrentTick - pSession->LastCountdownBroadcastTick >= kCountdownBroadcastIntervalMs)
-        {
-            pSession->LastCountdownBroadcastTick = cCurrentTick;
-            SendStateUpdate(*pSession);
         }
     }
 
@@ -448,7 +441,6 @@ TradeService::TradeSession* TradeService::CreateSession(Player* apInitiator, Pla
     pSession->CountdownActive = false;
     pSession->CountdownStartTick = 0;
     pSession->CountdownDurationMs = kTradeFinalizeCountdownMs;
-    pSession->LastCountdownBroadcastTick = 0;
 
     m_playerToSession[apInitiator] = cSessionId;
     m_playerToSession[apPartner] = cSessionId;
@@ -709,14 +701,12 @@ void TradeService::StartCountdown(TradeSession& aSession) noexcept
     aSession.CountdownStartTick = currentTick;
     if (aSession.CountdownDurationMs == 0)
         aSession.CountdownDurationMs = kTradeFinalizeCountdownMs;
-    aSession.LastCountdownBroadcastTick = currentTick;
 }
 
 void TradeService::ResetCountdown(TradeSession& aSession) noexcept
 {
     aSession.CountdownActive = false;
     aSession.CountdownStartTick = 0;
-    aSession.LastCountdownBroadcastTick = 0;
 }
 
 uint32_t TradeService::GetRemainingCountdownMs(const TradeSession& aSession, uint64_t aCurrentTick) const noexcept

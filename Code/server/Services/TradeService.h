@@ -62,7 +62,6 @@ private:
         bool CountdownActive{false};
         uint64_t CountdownStartTick{0};
         uint32_t CountdownDurationMs{0};
-        uint64_t LastCountdownBroadcastTick{0};
     };
 
     struct PendingInvite

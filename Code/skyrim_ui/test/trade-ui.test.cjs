@@ -379,3 +379,24 @@ test('quest items and internal fists are hidden while native indices and other o
   subscription.unsubscribe();
   fixture.service.ngOnDestroy();
 });
+
+test('the countdown runs locally between server updates and holds at zero until the result', async () => {
+  const fixture = setup();
+  const views = [];
+  const subscription = fixture.service.session$.subscribe(value => value && views.push(value));
+  fixture.client.tradeStateChange.next({ ...state(), selfReady: true, partnerReady: true, countdownMs: 250, countdownTotalMs: 4000 });
+  const inventory = views[views.length - 1].inventory;
+  await new Promise(resolve => setTimeout(resolve, 450));
+  const last = views[views.length - 1];
+  assert.ok(views.length > 2);
+  assert.equal(last.countdownMs, 1);
+  assert.ok(last.countdownProgress > 0.99);
+  assert.equal(last.inventory, inventory);
+  const settled = views.length;
+  await new Promise(resolve => setTimeout(resolve, 250));
+  assert.equal(views.length, settled);
+  fixture.client.tradeStateChange.next({ ...state(), countdownMs: 0 });
+  assert.equal(views[views.length - 1].countdownMs, 0);
+  subscription.unsubscribe();
+  fixture.service.ngOnDestroy();
+});

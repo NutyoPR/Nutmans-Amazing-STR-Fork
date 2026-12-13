@@ -1,5 +1,5 @@
 import { Inject, Injectable, OnDestroy, Optional } from '@angular/core';
-import { BehaviorSubject, combineLatest, map, Subscription } from 'rxjs';
+import { BehaviorSubject, combineLatest, interval, map, Subscription } from 'rxjs';
 import { TranslocoService } from '@ngneat/transloco';
 import { ClientService, TradeItemPayload, TradeStatePayload } from './client.service';
 import { PlayerListService } from './player-list.service';
@@ -91,6 +91,9 @@ export class TradeUiService implements OnDestroy {
   private readonly outgoing = new BehaviorSubject<ReadonlySet<number>>(new Set());
   public readonly pendingOutgoing$ = this.outgoing.asObservable();
   private state?: TradeStatePayload;
+  // The server sends the countdown when it starts or changes, the bar runs locally in between.
+  private countdownTimer?: Subscription;
+  private countdownDeadline = 0;
   private previousView: View | null = null;
   private readonly incoming = new Set<number>();
   // Last name seen per player id this session, so a partner who left or was
@@ -142,7 +145,7 @@ export class TradeUiService implements OnDestroy {
       if (this.state?.partnerId === id) this.applyState(undefined);
     }));
     this.subscriptions.add(playerListService.playerList.subscribe(() => {
-      if (this.state?.active) this.sessionSubject.next(this.toView(this.state));
+      if (this.state?.active) this.sessionSubject.next(this.toView(this.state, this.currentCountdownMs(this.state)));
     }));
   }
 
@@ -231,6 +234,7 @@ export class TradeUiService implements OnDestroy {
   private applyState(state?: TradeStatePayload): void {
     const startingSession = state?.active && (!this.state?.active || this.state.partnerId !== state.partnerId);
     this.state = state?.active ? state : undefined;
+    this.syncCountdown(this.state);
     if (!this.state) {
       this.categorySubject.next('all');
       this.searchSubject.next('');
@@ -248,7 +252,40 @@ export class TradeUiService implements OnDestroy {
     this.sessionSubject.next(this.toView(this.state));
   }
 
-  private toView(state: TradeStatePayload): TradeSessionView {
+  private syncCountdown(state?: TradeStatePayload): void {
+    this.countdownTimer?.unsubscribe();
+    this.countdownTimer = undefined;
+    this.countdownDeadline = 0;
+    if (!state || !(state.countdownMs > 0)) return;
+    this.countdownDeadline = Date.now() + state.countdownMs;
+    this.countdownTimer = interval(100).subscribe(() => this.tickCountdown());
+  }
+
+  // At zero the countdown stays on screen until the server completes or cancels the trade.
+  private currentCountdownMs(state: TradeStatePayload): number {
+    if (!this.countdownDeadline) return state.countdownMs;
+    return Math.max(1, this.countdownDeadline - Date.now());
+  }
+
+  private tickCountdown(): void {
+    const view = this.sessionSubject.value;
+    if (!this.state || !view) {
+      this.syncCountdown(undefined);
+      return;
+    }
+    const remaining = this.currentCountdownMs(this.state);
+    const total = this.state.countdownTotalMs;
+    this.sessionSubject.next({
+      ...view, countdownMs: remaining,
+      countdownProgress: total > 0 ? Math.max(0, Math.min(1, 1 - remaining / total)) : 0,
+    });
+    if (remaining <= 1) {
+      this.countdownTimer?.unsubscribe();
+      this.countdownTimer = undefined;
+    }
+  }
+
+  private toView(state: TradeStatePayload, countdownMs = state.countdownMs): TradeSessionView {
     const offer = (item: TradeItemPayload, position: number): TradeOfferItemView => ({
       index: item.inventoryIndex, name: item.name, modId: item.modId, baseId: item.baseId,
       count: item.count, isQuestItem: item.isQuestItem, details: item.details ?? [],
@@ -266,9 +303,9 @@ export class TradeUiService implements OnDestroy {
         isEquipped: item.isEquipped ?? false,
         offered: item.offeredCount ?? 0, isGold: item.isGold ?? false,
       })).sort((a, b) => a.name.localeCompare(b.name)),
-      countdownMs: state.countdownMs, countdownTotalMs: state.countdownTotalMs,
+      countdownMs, countdownTotalMs: state.countdownTotalMs,
       countdownProgress: state.countdownTotalMs > 0
-        ? Math.max(0, Math.min(1, 1 - state.countdownMs / state.countdownTotalMs)) : 0,
+        ? Math.max(0, Math.min(1, 1 - countdownMs / state.countdownTotalMs)) : 0,
     };
   }
 }
