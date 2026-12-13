@@ -9,13 +9,6 @@
 #include <Messages/TeleportCommandRequest.h>
 #include <Messages/TeleportCommandResponse.h>
 
-#include <Setting.h>
-
-namespace
-{
-Console::Setting bAnnounceServer{"LiveServices:bAnnounceServer", "Whether to list the server on the public server list", false};
-}
-
 CommandService::CommandService(World& aWorld, entt::dispatcher& aDispatcher) noexcept
     : m_world(aWorld)
 {
@@ -48,7 +41,7 @@ void CommandService::OnSetTimeCommand(const PacketEvent<SetTimeCommandRequest>& 
 
     // Party leader allowed on private servers only
     const auto* pPartyService = &m_world.GetPartyService();
-    if (pPartyService->IsPlayerLeader(acMessage.pPlayer) && !bAnnounceServer)
+    if (pPartyService->IsPlayerLeader(acMessage.pPlayer) && !GameServer::Get()->IsPublicServer())
     {
         const auto cHours = static_cast<int>(acMessage.Packet.Hours);
         const auto cMinutes = static_cast<int>(acMessage.Packet.Minutes);
