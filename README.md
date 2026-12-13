@@ -13,7 +13,7 @@
 TiltedEvolution is a framework created to enable multiplayer in Bethesda games, currently supporting **Skyrim Special Edition**.
 
 ## v1.8.7-17 playtest
-This build (tag `v1.8.7-17`, from the `API-playtest` branch) is a community playtest build of this fork. It is not an official Skyrim Together release. Below are the changes compared to `v1.8.7-16`, including fixes that already shipped in -16 but were left out of its notes. For the features that came before, see the [v1.8.7-16 README](https://github.com/absol89/TiltedEvolutionScriptFixes/blob/v1.8.7-16/README.md). Please report anything that misbehaves, ideally with two or more players and the client and server logs. The server and every client need the same full version: the server list now only offers *Join* on an exact match.
+This build (tag `v1.8.7-17`, from the `API-playtest` branch) is a community playtest build of this fork. It is not an official Skyrim Together release. The first sections below are the changes compared to `v1.8.7-16`, including fixes that already shipped in -16 but were left out of its notes. The features and fixes from earlier playtests follow after them. Please report anything that misbehaves, ideally with two or more players and the client and server logs. The server and every client need the same full version: the server list now only offers *Join* on an exact match.
 
 ### PvP
 - **Sneak detection between players**: with PvP on, another player's character now detects you the way an NPC does, by sight and by sound. Your sneak meter shows when another player has noticed you, and you can't stay hidden in plain view just with a high Sneak skill. Without PvP, other players still never reveal you.
@@ -36,6 +36,38 @@ This build (tag `v1.8.7-17`, from the `API-playtest` branch) is a community play
 ### Time and voice
 - Setting the time to 23:59 no longer jumps to the next day, and every minute converts both ways exactly (#65).
 - A saved microphone that was unplugged when voice started is reopened when you open the voice menu after plugging it back in (#67).
+
+### Earlier features and fixes (up to v1.8.7-16)
+#### Features
+- **Proximity voice chat**: built in and relayed through the game server, so it needs no separate program or port. Uses Opus. Servers turn it on with `Voice:bVoip`. Players pick an input device and *Connect to voip* in Settings, and can set per-player volumes and a noise gate from the player list.
+- **Player-to-player trading**: invites, offers, ready-up countdown, crafted potions and enchanted items, and a trade invitation setting.
+- **Name tags and privacy**: name tags above players with on/party/off filters, "Known names" (players outside your party show as *Stranger*), floating chat lines above heads, and Swedish strings.
+- **Item drops** (upstream #913, draft by miredirex): dropped items are synced as server-tracked references. Other players' crafted potions spawn from their recipe.
+- **Mod animation sync and `/wave`** (upstream #879, DJLegends).
+- **Horse and mount sync** (upstream #957): remote horses run instead of sliding, and mount ownership, riders and dismounts sync between players.
+- **PvP hostility**: with PvP on, two players become hostile only once one of them hurts the other or the other's summons, for 60 seconds after the last hit. Combat starts as against an NPC, and both players' summons go after the other player, or a closer enemy summon. A third player stays neutral until they join in, and summons never turn on their own owner.
+
+#### Server settings
+- `Gameplay:bAllowConsoleCommands` (default `true`). When `false`, commands typed into the console are refused, but the console still opens for reading reference ids, and mods can still run commands. `ToggleConsoleCommands` switches it while the server runs.
+- `Voice:bVoip` (default `false`): proximity voice chat.
+- `Gameplay:fGoldLossFactor`: values above 1.0 are now a flat amount of gold lost on death.
+- Server settings can be overridden with environment variables (upstream #936).
+
+#### Sync and stability fixes
+- NPC ownership and inventories (upstream #932, miredirex): no stale updates after a missed transfer, no duplicate owners, outfits kept through assignment. Inventories wait until the NPC's body and process are loaded. A snapshot without worn items no longer strips a living NPC.
+- Dead NPCs stay down when another player loads the cell.
+- Exterior door and container locks sync across nearby cells.
+- Large messages (big inventories, long mod lists) are no longer sent cut off.
+- Sleeping or waiting advances the shared time (upstream #897).
+- Weapon draw and sheathe state is restored when refused (upstream #898). Stale object replication bindings are cleaned up (upstream #891).
+- Crash fixes: an activated object deleted before activation, a missing launched projectile, teleporting a remote actor into an unloaded exterior cell, and Papyrus natives that weren't ready at startup.
+- Summons no longer get death items. Unresolved spells and shouts aren't equipped. Remote actors don't look crouched with different behavior mods. Torso-less remote players get an invisible body. Beast form leave and the Riften North Gate guard scene are fixed.
+- Floating Subtitles can hook subtitles alongside Skyrim Together.
+- PvP: the Disarm shout works on other players. As in the base game, it only disarms a target whose level is at most the shout's magnitude, and only a drawn weapon. Sneak attack damage no longer applies when the victim can see the attacker.
+- PvP: the player whose character got the server's first id lost the caster on their spells against other players (disarms didn't land) and the attacker on their hits. The server no longer gives out that id.
+- A mod's harmless script cloak (Campfire's Follower Delegate Spell, used by Last Seed) is no longer sent to other players.
+- A crash no longer freezes the game: the crash line is written to the log before the dump, and the dump is written from a separate thread.
+- Server list announces over IPv4 only. If still v6 make an issue.
 
 ### Playtest-only diagnostics
 - Debug builds log dropped item claims, pickups, removals and local reference lookups, to track down simultaneous pickups (#63).
