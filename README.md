@@ -12,44 +12,34 @@
 
 TiltedEvolution is a framework created to enable multiplayer in Bethesda games, currently supporting **Skyrim Special Edition**.
 
-## v1.8.7-16 playtest
-This build (tag `v1.8.7-16`, from the `API-playtest` branch) is a community playtest build of this fork. It is not an official Skyrim Together release. Please report anything below that misbehaves, ideally with two or more players and the client and server logs.
+## v1.8.7-17 playtest
+This build (tag `v1.8.7-17`, from the `API-playtest` branch) is a community playtest build of this fork. It is not an official Skyrim Together release. Below are the changes compared to `v1.8.7-16`, including fixes that already shipped in -16 but were left out of its notes. For the features that came before, see the [v1.8.7-16 README](https://github.com/absol89/TiltedEvolutionScriptFixes/blob/v1.8.7-16/README.md). Please report anything that misbehaves, ideally with two or more players and the client and server logs. The server and every client need the same full version: the server list now only offers *Join* on an exact match.
 
-### New features
-- **Proximity voice chat**: built in and relayed through the game server, so it needs no separate program or port. Uses Opus. Servers turn it on with `Voice:bVoip`. Players pick an input device and *Connect to voip* in Settings, and can set per-player volumes and a noise gate from the player list.
-- **Player-to-player trading**: invites, offers, ready-up countdown, crafted potions and enchanted items, and a trade invitation setting.
-- **Name tags and privacy**: name tags above players with on/party/off filters, "Known names" (players outside your party show as *Stranger*), floating chat lines above heads, and Swedish strings.
-- **Item drops** (upstream #913, draft by miredirex): dropped items are synced as server-tracked references. Other players' crafted potions spawn from their recipe.
-- **Mod animation sync and `/wave`** (upstream #879, DJLegends).
-- **Horse and mount sync** (upstream #957): remote horses run instead of sliding, and mount ownership, riders and dismounts sync between players.
-- **PvP hostility**: with PvP on, two players become hostile only once one of them hurts the other or the other's summons, for 60 seconds after the last hit. Combat starts as against an NPC, and both players' summons go after the other player, or a closer enemy summon. A third player stays neutral until they join in, and summons never turn on their own owner.
+### PvP
+- **Sneak detection between players**: with PvP on, another player's character now detects you the way an NPC does, by sight and by sound. Your sneak meter shows when another player has noticed you, and you can't stay hidden in plain view just with a high Sneak skill. Without PvP, other players still never reveal you.
+- **Sneak attacks**: the bonus follows the game's own detection, so an unseen attacker gets it and an attacker the victim sees doesn't. Hits that land before the game's next detection update are judged on line of sight and the view cone. A sneaking archer shooting from beyond detection range keeps the bonus.
 
-### New server settings
-- `Gameplay:bAllowConsoleCommands` (default `true`). When `false`, commands typed into the console are refused, but the console still opens for reading reference ids, and mods can still run commands. `ToggleConsoleCommands` switches it while the server runs.
-- `Voice:bVoip` (default `false`): proximity voice chat.
-- `Gameplay:fGoldLossFactor`: values above 1.0 are now a flat amount of gold lost on death.
-- Server settings can be overridden with environment variables (upstream #936).
+### Melee with Precision
+- Precision melee hits on other players and on NPCs owned by another client land more reliably. Precision used to drop a contact when the weapon read as standing still inside the target's body.
 
-### Sync and stability fixes to test
-- NPC ownership and inventories (upstream #932, miredirex): no stale updates after a missed transfer, no duplicate owners, outfits kept through assignment. Inventories wait until the NPC's body and process are loaded. A snapshot without worn items no longer strips a living NPC.
-- Dead NPCs stay down when another player loads the cell.
-- Exterior door and container locks sync across nearby cells.
-- Large messages (big inventories, long mod lists) are no longer sent cut off.
-- Sleeping or waiting advances the shared time (upstream #897).
-- Weapon draw and sheathe state is restored when refused (upstream #898). Stale object replication bindings are cleaned up (upstream #891).
-- Crash fixes: an activated object deleted before activation, a missing launched projectile, teleporting a remote actor into an unloaded exterior cell, and Papyrus natives that weren't ready at startup.
-- Summons no longer get death items. Unresolved spells and shouts aren't equipped. Remote actors don't look crouched with different behavior mods. Torso-less remote players get an invisible body. Beast form leave and the Riften North Gate guard scene are fixed.
-- Floating Subtitles can hook subtitles alongside Skyrim Together.
-- PvP: the Disarm shout works on other players. As in the base game, it only disarms a target whose level is at most the shout's magnitude, and only a drawn weapon. Sneak attack damage no longer applies when the victim can see the attacker.
-- PvP: the player whose character got the server's first id lost the caster on their spells against other players (disarms didn't land) and the attacker on their hits. The server no longer gives out that id.
-- A mod's harmless script cloak (Campfire's Follower Delegate Spell, used by Last Seed) is no longer sent to other players.
-- A crash no longer freezes the game: the crash line is written to the log before the dump, and the dump is written from a separate thread.
-- Server list announces over IPv4 only. If still v6 make an issue.
+### Trading and inventories
+- Crafted enchanted items no longer merge with other enchantments on the same base item when they move through shared containers and inventories (issue #72).
+- A trade can't be readied or opened when your live inventory couldn't be sent. The trade is cancelled cleanly instead of being checked against an old inventory (#60).
+- The trade countdown runs in the trade window instead of resending both inventories five times a second. At zero it waits for the server to complete or cancel the trade (#68).
+
+### Parties and server list
+- Party leaders can invite a player again after a refused invite, and invitations expire after 60 seconds (upstream #895, sfedev, issue #61).
+- The server browser compares full build versions such as `v1.8.7-17` for the mismatch filter, *Join* and ping order. Before, it only compared `v1.8.7` (#62).
+- `LiveServices:bAnnounceServer` is read in one place, so the server list entry, party leader time commands and the shared sleep threshold always agree, even after changing it while the server runs (#64).
+- Server list announcements no longer read live server state from a detached thread. Shutdown waits for an announcement still being sent, with bounded timeouts (#70).
+
+### Time and voice
+- Setting the time to 23:59 no longer jumps to the next day, and every minute converts both ways exactly (#65).
+- A saved microphone that was unplugged when voice started is reopened when you open the voice menu after plugging it back in (#67).
 
 ### Playtest-only diagnostics
-- mimalloc secure mode: heap corruption crashes with a log in `logs\mimalloc_errors.log` instead of freezing.
-- Tag builds that aren't on master keep F6/F7 and the console. The console follows Skyrim Together Tweaks' `bEnableConsole`.
-- `[MeleeDiag]` lines for melee swings that reach a target in front but don't hit it, `[DmgDiag]` lines for PvP hits and spells sent and received, `[DisarmDiag]` lines for the disarm check on the local player, and `[PvpHostility]` lines when players turn hostile.
+- Debug builds log dropped item claims, pickups, removals and local reference lookups, to track down simultaneous pickups (#63).
+- mimalloc secure mode, F6/F7 and the console on tag builds, and the `[MeleeDiag]`, `[DmgDiag]`, `[DisarmDiag]` and `[PvpHostility]` lines are unchanged from -16.
 
 ## Getting started
 To play Skyrim Together, go to the [nexus page](https://www.nexusmods.com/skyrimspecialedition/mods/69993).
