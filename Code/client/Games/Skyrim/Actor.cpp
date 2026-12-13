@@ -1158,6 +1158,18 @@ static bool IsAttackerSeenByPlayer(Actor* apVictim, Actor* apAttacker) noexcept
     if (apAttacker->GetActorValue(ActorValueInfo::kInvisibility) > 0.f)
         return false;
 
+    // The detection worker (37774) only looks for targets within this distance, so a long range sneak shot keeps
+    // its bonus, as the sneak meter shows. The flag is whether the observer is outside, like the worker passes it.
+    TP_THIS_FUNCTION(TGetMaxDetectionDistance, float, Actor, Actor*, bool);
+    POINTER_SKYRIMSE(TGetMaxDetectionDistance, s_getMaxDetectionDistance, 26364);
+    const bool cExterior = apVictim->parentCell && !(apVictim->parentCell->cellFlags & 1);
+    const float cMaxDistance = TiltedPhoques::ThisCall(s_getMaxDetectionDistance, apVictim, apAttacker, cExterior);
+    const float cDx = apAttacker->position.x - apVictim->position.x;
+    const float cDy = apAttacker->position.y - apVictim->position.y;
+    const float cDz = apAttacker->position.z - apVictim->position.z;
+    if (cDx * cDx + cDy * cDy + cDz * cDz >= cMaxDistance * cMaxDistance)
+        return false;
+
     // 53829 reads the remote actor's cached state. 37768 does the visibility
     // check itself, using fDetectionViewCone when the angle is negative.
     TP_THIS_FUNCTION(TCheckSight, int32_t, Actor, Actor*, float);
