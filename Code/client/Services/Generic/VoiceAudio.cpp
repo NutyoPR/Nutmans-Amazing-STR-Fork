@@ -381,6 +381,13 @@ void VoiceAudio::Stop() noexcept
     RemoveAllSpeakers();
 }
 
+void VoiceAudio::RetryCapture() noexcept
+{
+    // Start() skips an unchanged input name, so a microphone that was missing stays closed until it is retried.
+    if (m_pImpl->Running && !m_pImpl->HasCapture && !m_pImpl->CaptureName.empty())
+        m_pImpl->StartCapture(m_pImpl->CaptureName);
+}
+
 bool VoiceAudio::IsRunning() const noexcept
 {
     return m_pImpl->Running;

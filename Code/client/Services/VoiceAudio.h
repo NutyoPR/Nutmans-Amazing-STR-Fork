@@ -29,6 +29,8 @@ struct VoiceAudio
     // plays on the Windows default device, which is the one the game uses too. Restarts devices that changed.
     void Start(const String& acInputDevice, const String& acOutputDevice) noexcept;
     void Stop() noexcept;
+    // Reopens the named input if it failed to open, for when the device list is refreshed by hand.
+    void RetryCapture() noexcept;
     [[nodiscard]] bool IsRunning() const noexcept;
 
     // Volume 0 to 1 applied before the gate and the meter, gate threshold 0 to 1 of peak level

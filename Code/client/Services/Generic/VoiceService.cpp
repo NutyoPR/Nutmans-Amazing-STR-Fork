@@ -185,6 +185,8 @@ void VoiceService::RefreshUi() noexcept
 
     SendSettingsToUi();
     UpdateAudioState();
+    // A saved microphone that was missing when voice started may be plugged in again.
+    m_audio.RetryCapture();
 }
 
 void VoiceService::ApplySettings(const Settings& acSettings) noexcept
