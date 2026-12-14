@@ -24,6 +24,8 @@ void OnAggressionReceived(uint32_t aPlayerId) noexcept;
 void Update(float aDelta) noexcept;
 // Whether the sides of the two actors are hostile to each other. Any thread, it's called from the game's AI.
 bool AreHostile(Actor* apA, Actor* apB) noexcept;
+// Whether apActor is the copy of a player in the local player's party. Any thread, the detection worker reads it.
+bool IsPartyMemberCopy(const Actor* apActor) noexcept;
 // The remote players the local player is hostile with. Main thread.
 bool IsHostileWith(uint32_t aPlayerId) noexcept;
 // Whether the local player is hostile with anyone. Main thread.

@@ -11,8 +11,10 @@
 #include <Utils.h>
 #include <Messages/RequestPvpAggression.h>
 
+#include <algorithm>
 #include <atomic>
 #include <shared_mutex>
+#include <unordered_set>
 
 namespace PvpHostilitySystem
 {
@@ -39,6 +41,35 @@ uint32_t s_publishedLocalId = 0;
 std::unordered_set<uint32_t> s_publishedHostileSides;
 // Form id of another player's copy or summon -> that player's id.
 std::unordered_map<uint32_t, uint32_t> s_publishedRemoteSides;
+
+// Form ids of the party members' copies, for IsPartyMemberCopy(). Published by the main thread every frame.
+std::shared_mutex s_partyLock;
+std::unordered_set<uint32_t> s_publishedPartyCopies;
+
+void PublishPartyCopies() noexcept
+{
+    auto& world = World::Get();
+    const auto& cMembers = world.GetPartyService().GetPartyMembers();
+
+    std::unordered_set<uint32_t> partyCopies;
+    if (world.GetPartyService().IsInParty())
+    {
+        auto playerView = world.view<FormIdComponent, PlayerComponent>();
+        for (const auto cEntity : playerView)
+        {
+            if (std::find(cMembers.begin(), cMembers.end(), playerView.get<PlayerComponent>(cEntity).Id) != cMembers.end())
+                partyCopies.insert(playerView.get<FormIdComponent>(cEntity).Id);
+        }
+    }
+
+    {
+        std::shared_lock _(s_partyLock);
+        if (partyCopies == s_publishedPartyCopies)
+            return;
+    }
+    std::unique_lock _(s_partyLock);
+    s_publishedPartyCopies = std::move(partyCopies);
+}
 
 bool IsPvpEnabled() noexcept
 {
@@ -187,6 +218,8 @@ void OnAggressionReceived(uint32_t aPlayerId) noexcept
 
 void Update(float aDelta) noexcept
 {
+    PublishPartyCopies();
+
     if (s_hostilities.empty() && !s_anyHostility)
         return;
 
@@ -237,6 +270,15 @@ bool AreHostile(Actor* apA, Actor* apB) noexcept
         return false;
 
     return (cSideA == s_publishedLocalId && s_publishedHostileSides.contains(cSideB)) || (cSideB == s_publishedLocalId && s_publishedHostileSides.contains(cSideA));
+}
+
+bool IsPartyMemberCopy(const Actor* apActor) noexcept
+{
+    if (!apActor)
+        return false;
+
+    std::shared_lock _(s_partyLock);
+    return s_publishedPartyCopies.contains(apActor->formID);
 }
 
 bool IsHostileWith(uint32_t aPlayerId) noexcept
