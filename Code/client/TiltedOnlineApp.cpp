@@ -24,6 +24,32 @@
 
 using TiltedPhoques::Debug;
 
+// Skyrim Together Tweaks finds DInputHook::Get() by its first bytes, "48 83 EC 38 B9 68", to rebind the UI keys. The
+// B9 is a mov of the TLS offset MSVC uses for thread-safe statics, which moves whenever a thread_local is added, and
+// Tweaks then stops the game at boot. This entry point starts with those bytes and jumps to DInputHook::Get(). It's
+// data in a code section so the compiler can't change it, and exported so the linker keeps it.
+namespace
+{
+struct DInputHookGetEntry
+{
+    uint8_t Code[24];
+    TiltedPhoques::DInputHook& (*pTarget)() noexcept;
+};
+static_assert(offsetof(DInputHookGetEntry, pTarget) == 24);
+} // namespace
+
+#pragma section(".text$tpentry", read, execute)
+extern "C" __declspec(dllexport) __declspec(allocate(".text$tpentry")) constinit const DInputHookGetEntry TiltedPhoques_DInputHook_Get = {
+    {
+        0x48, 0x83, 0xEC, 0x38,             // sub rsp, 38h
+        0xB9, 0x68, 0x00, 0x00, 0x00,       // mov ecx, 68h (only there to match the pattern)
+        0x48, 0x83, 0xC4, 0x38,             // add rsp, 38h
+        0xFF, 0x25, 0x05, 0x00, 0x00, 0x00, // jmp qword ptr [rip + 5], to pTarget
+        0xCC, 0xCC, 0xCC, 0xCC, 0xCC,
+    },
+    &TiltedPhoques::DInputHook::Get,
+};
+
 namespace
 {
 // Client instances use tp_client.log, tp_client_instance_2.log, tp_client_instance_3.log, etc.
