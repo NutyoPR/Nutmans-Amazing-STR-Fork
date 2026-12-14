@@ -1,4 +1,7 @@
 #include <Games/References.h>
+#include <algorithm>
+#include <atomic>
+#include <cmath>
 #include <cstring>
 #include <Systems/PartyDamageSystem.h>
 #include <Systems/PvpHostilitySystem.h>
@@ -1150,31 +1153,51 @@ bool TP_MAKE_THISCALL(HookHitFrameHandle, void, Actor* apActor, const BSFixedStr
     return cResult;
 }
 
-// The engine normally checks the observer's detection score (including sound)
-// before awarding a sneak bonus. A hit can arrive before the first detection
-// update or just after a turn. Check current sight for those hits only.
-static bool IsAttackerSeenByPlayer(Actor* apVictim, Actor* apAttacker) noexcept
+// Whether another player's character sees the local player, for PvP sneaking: in range, inside its view cone and
+// with a clear line between them. The engine's own check (37768 from the observer) casts its ray with the observer's
+// character controller collision group, see 1.7.104 0x1406a2830. A remote player's copy doesn't get the same result
+// as a real NPC there, players facing each other while crouched never saw each other. So the cone is computed here
+// and the ray is cast from the local player, whose controller is real. A line of sight goes both ways.
+static bool IsLocalPlayerInViewOf(Actor* apObserver, Actor* apPlayer) noexcept
 {
-    if (apAttacker->GetActorValue(ActorValueInfo::kInvisibility) > 0.f)
+    if (apPlayer->GetActorValue(ActorValueInfo::kInvisibility) > 0.f)
         return false;
 
     // The detection worker (37774) only looks for targets within this distance, so a long range sneak shot keeps
     // its bonus, as the sneak meter shows. The flag is whether the observer is outside, like the worker passes it.
     TP_THIS_FUNCTION(TGetMaxDetectionDistance, float, Actor, Actor*, bool);
     POINTER_SKYRIMSE(TGetMaxDetectionDistance, s_getMaxDetectionDistance, 26364);
-    const bool cExterior = apVictim->parentCell && !(apVictim->parentCell->cellFlags & 1);
-    const float cMaxDistance = TiltedPhoques::ThisCall(s_getMaxDetectionDistance, apVictim, apAttacker, cExterior);
-    const float cDx = apAttacker->position.x - apVictim->position.x;
-    const float cDy = apAttacker->position.y - apVictim->position.y;
-    const float cDz = apAttacker->position.z - apVictim->position.z;
+    const bool cExterior = apObserver->parentCell && !(apObserver->parentCell->cellFlags & 1);
+    const float cMaxDistance = TiltedPhoques::ThisCall(s_getMaxDetectionDistance, apObserver, apPlayer, cExterior);
+    const float cDx = apPlayer->position.x - apObserver->position.x;
+    const float cDy = apPlayer->position.y - apObserver->position.y;
+    const float cDz = apPlayer->position.z - apObserver->position.z;
     if (cDx * cDx + cDy * cDy + cDz * cDz >= cMaxDistance * cMaxDistance)
         return false;
 
-    // 53829 reads the remote actor's cached state. 37768 does the visibility
-    // check itself, using fDetectionViewCone when the angle is negative.
+    // fDetectionViewCone (190 by default) is the whole cone in degrees, 37768 compares the heading angle to half of it.
+    struct FloatSetting
+    {
+        void* pVtable;
+        float Value;
+    };
+    POINTER_SKYRIMSE(FloatSetting, s_fDetectionViewCone, 370394);
+    const float cHalfCone = s_fDetectionViewCone.Get()->Value * 0.5f * (3.14159265f / 180.f);
+    const float cFlatDistance = std::sqrt(cDx * cDx + cDy * cDy);
+    if (cFlatDistance > 1.f && cHalfCone < 3.14159265f)
+    {
+        // Skyrim's heading: z rotation 0 faces +y, increasing clockwise.
+        const float cForwardX = std::sin(apObserver->rotation.z);
+        const float cForwardY = std::cos(apObserver->rotation.z);
+        const float cCos = std::clamp((cForwardX * cDx + cForwardY * cDy) / cFlatDistance, -1.f, 1.f);
+        if (std::acos(cCos) > cHalfCone)
+            return false;
+    }
+
+    // With an angle of 2 pi or more 37768 skips its own cone check and only casts the ray.
     TP_THIS_FUNCTION(TCheckSight, int32_t, Actor, Actor*, float);
     POINTER_SKYRIMSE(TCheckSight, s_checkSight, 37768);
-    return TiltedPhoques::ThisCall(s_checkSight, apVictim, apAttacker, -1.f) != 0;
+    return TiltedPhoques::ThisCall(s_checkSight, apPlayer, apObserver, 7.f) != 0;
 }
 
 // TODO: this is flawed, since it does not account for invulnerable actors
@@ -1245,11 +1268,16 @@ bool TP_MAKE_THISCALL(HookDamageActor, Actor, float aDamage, Actor* apHitter, bo
 
                 // Only correct a bonus that survived the engine's own detection check.
                 const float cSneakBonus = At<float>(pHitData, kSneakAttackBonus);
-                if ((At<uint32_t>(pHitData, kFlags) & kSneakAttack) && cSneakBonus > 1.f && apHitter->GetExtension()->IsLocalPlayer() && IsAttackerSeenByPlayer(apThis, apHitter))
+                if ((At<uint32_t>(pHitData, kFlags) & kSneakAttack) && cSneakBonus > 1.f && apHitter->GetExtension()->IsLocalPlayer())
                 {
-                    spdlog::info("PvP sneak attack on {:X} by {:X} dropped, the victim faces the attacker: {} -> {}", apThis->formID, apHitter->formID,
-                                 physicalDamage, physicalDamage / cSneakBonus);
-                    physicalDamage /= cSneakBonus;
+                    if (IsLocalPlayerInViewOf(apThis, apHitter))
+                    {
+                        spdlog::info("PvP sneak attack on {:X} by {:X} dropped, the victim sees the attacker: {} -> {}", apThis->formID, apHitter->formID,
+                                     physicalDamage, physicalDamage / cSneakBonus);
+                        physicalDamage /= cSneakBonus;
+                    }
+                    else
+                        spdlog::info("PvP sneak attack on {:X} by {:X} kept (x{}), the attacker is out of the victim's sight", apThis->formID, apHitter->formID, cSneakBonus);
                 }
 
                 DamageDiagnostics::OnPlayerHitSent(apThis, apHitter, physicalDamage);
@@ -1575,15 +1603,30 @@ void TP_MAKE_THISCALL(HookCalculateDetection, Actor, Actor* apTarget, int32_t* a
     TiltedPhoques::ThisCall(RealCalculateDetection, apThis, apTarget, apLevel, apInView, apHasLos, apLosResult, apPosition, apUnk8, apUnk9, apUnk10);
 
     // Keep native detection (including sound) in every direction. In PvP a player
-    // cannot hide in plain sight just by raising their Sneak skill. The engine's
-    // in-view result already includes distance, occlusion and fDetectionViewCone.
-    if (*apLevel > 0 || !*apInView || apTarget != PlayerCharacter::Get())
+    // cannot hide in plain sight just by raising their Sneak skill.
+    if (*apLevel > 0 || apTarget != PlayerCharacter::Get())
         return;
 
     const auto* pObserver = apThis->GetExtension();
-    if (pObserver && pObserver->IsRemotePlayer() && World::Get().IsPvpEnabled() &&
-        apTarget->GetActorValue(ActorValueInfo::kInvisibility) <= 0.f)
+    if (!pObserver || !pObserver->IsRemotePlayer() || !World::Get().IsPvpEnabled())
+        return;
+
+    // The engine's in-view result fails for a remote player's copy, see IsLocalPlayerInViewOf().
+    const bool cEngineInView = *apInView;
+    const bool cInView = cEngineInView ? apTarget->GetActorValue(ActorValueInfo::kInvisibility) <= 0.f : IsLocalPlayerInViewOf(apThis, apTarget);
+
+    // Until PvP sneaking is confirmed in game: whether this runs for players at all and what each check says.
+    static std::atomic<uint64_t> s_lastLogTick{0};
+    const uint64_t cNow = GetTickCount64();
+    uint64_t lastLog = s_lastLogTick.load(std::memory_order_relaxed);
+    if (cNow - lastLog >= 2000 && s_lastLogTick.compare_exchange_strong(lastLog, cNow, std::memory_order_relaxed))
+        spdlog::info("[PvpDetect] player copy {:X} looks at the local player: engine level {} in view {}, ours in view {}", apThis->formID, *apLevel, cEngineInView, cInView);
+
+    if (cInView)
+    {
+        *apInView = true;
         *apLevel = 1;
+    }
 }
 
 TP_THIS_FUNCTION(TUpdateDetectionState, void, ActorKnowledge, void*);
