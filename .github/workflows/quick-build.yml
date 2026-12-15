@@ -1,0 +1,123 @@
+name: Quick test build (1.7.104)
+
+# Private test builds: Skyrim 1.7.104 only, with xmake's compile cache kept between runs so a small change only
+# recompiles what it touches. Every push to a branch other than main builds; main stays absol's release.
+on:
+  push:
+    branches-ignore:
+      - main
+      - master
+  workflow_dispatch:
+
+concurrency:
+  group: quick-build-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  BUILD_MODE: release
+  SKYRIM_VERSION: latest
+
+jobs:
+  build:
+    runs-on: windows-2022
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          # Full history for the version string (BuildInfo.h)
+          fetch-depth: 0
+
+      - name: Checkout submodules
+        run: |
+          git submodule sync --recursive
+          git submodule update --init --force --recursive --depth=1
+
+      - name: Resolve artifact version
+        run: echo "ARTIFACT_VERSION=$(git describe --tags --always | sed 's/^v//')" >> "$GITHUB_ENV"
+
+      - name: Cache xmake dependencies
+        uses: actions/cache@v6
+        with:
+          path: ~/AppData/Local/.xmake/packages
+          key: ${{ runner.os }}-xmake-${{ hashFiles('**/xmake.lua') }}
+
+      # Compiled objects from earlier runs. Each run saves a new entry and restores the newest one.
+      - name: Cache compiled objects
+        uses: actions/cache@v6
+        with:
+          path: build/.build_cache
+          key: ${{ runner.os }}-buildcache-${{ env.BUILD_MODE }}-${{ github.run_id }}
+          restore-keys: ${{ runner.os }}-buildcache-${{ env.BUILD_MODE }}-
+
+      - name: Setup xmake
+        uses: xmake-io/github-action-setup-xmake@v1
+        with:
+          xmake-version: 3.1.0
+          actions-cache-folder: '.xmake-cache'
+          actions-cache-key: windows-2022
+
+      - name: Configure xmake and install dependencies
+        run: xmake config --plat=windows --arch=x64 --mode="$BUILD_MODE" --skyrim_version="$SKYRIM_VERSION" --ccache=y --yes
+
+      - name: Build with xmake
+        run: |
+          xmake -y
+          echo "STR_BUILD_DIR=build/windows/x64/${BUILD_MODE}/" >> "$GITHUB_ENV"
+
+      - name: Output distrib binaries via xmake
+        run: |
+          xmake install -o distrib
+          cp -rf distrib/bin/* "$STR_BUILD_DIR"
+
+      - name: Generate default server config
+        run: '"$STR_BUILD_DIR/SkyrimTogetherServer.exe" --generate-config "$STR_BUILD_DIR/config/STServer.ini"'
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          version: 9
+
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: lts/iron
+          cache-dependency-path: Code/skyrim_ui/pnpm-lock.yaml
+          cache: pnpm
+
+      - name: Build the UI
+        run: |
+          pnpm --prefix Code/skyrim_ui/ install
+          pnpm --prefix Code/skyrim_ui/ deploy:production
+          cp -r Code/skyrim_ui/dist/UI "$STR_BUILD_DIR"
+
+      - name: Package build
+        run: |
+          mkdir -p str-build/SkyrimTogetherReborn str-pdb release-assets
+          mv "$STR_BUILD_DIR"/* str-build/SkyrimTogetherReborn/
+          cp -r GameFiles/Skyrim/* str-build/
+          mv str-build/SkyrimTogetherReborn/SkyrimTogether.pdb str-build/SkyrimTogetherReborn/SkyrimTogetherServer.pdb str-pdb/
+          rm -f str-build/SkyrimTogetherReborn/*.pdb str-build/SkyrimTogetherReborn/*.lib str-build/SkyrimTogetherReborn/*.exp
+          rm -f str-build/SkyrimTogetherReborn/*Tests.exe
+          (cd str-build && 7z a -tzip "../release-assets/SkyrimTogether-${ARTIFACT_VERSION}-windows-x64.zip" .)
+          (cd str-pdb && 7z a -tzip "../release-assets/SkyrimTogether-${ARTIFACT_VERSION}-windows-x64-debug-symbols.zip" .)
+
+      - name: Upload playable build
+        uses: actions/upload-artifact@v7
+        with:
+          name: SkyrimTogether-${{ env.ARTIFACT_VERSION }}-windows-x64
+          archive: false
+          retention-days: 7
+          if-no-files-found: error
+          path: release-assets/SkyrimTogether-${{ env.ARTIFACT_VERSION }}-windows-x64.zip
+
+      - name: Upload debug symbols
+        uses: actions/upload-artifact@v7
+        with:
+          name: SkyrimTogether-${{ env.ARTIFACT_VERSION }}-windows-x64-debug-symbols
+          archive: false
+          retention-days: 7
+          if-no-files-found: error
+          path: release-assets/SkyrimTogether-${{ env.ARTIFACT_VERSION }}-windows-x64-debug-symbols.zip
