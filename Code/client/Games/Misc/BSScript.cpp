@@ -112,34 +112,40 @@ void TP_MAKE_THISCALL(HookRegisterPapyrusFunction, BSScript::IVirtualMachine, Na
 }
 
 // Open Papyrus replaces the game's VirtualMachine with its own, so the detour on the game's BindNativeMethod never
-// runs and no native gets recorded. Its VM keeps the IVirtualMachine interface (BindNativeMethod is still slot 0x18)
-// and is in place before the game binds its natives, so we take over that slot of the replacement instead.
-using TReplacedBindNativeMethod = bool(BSScript::IVirtualMachine*, NativeFunction*);
+// runs and no native gets recorded. Its VM keeps the IVirtualMachine interface and is in place before the game binds
+// its natives, so we take over BindNativeMethod in the replacement's vtable instead.
+TP_THIS_FUNCTION(TReplacedBindNativeMethod, bool, BSScript::IVirtualMachine, NativeFunction*);
 static TReplacedBindNativeMethod* RealReplacedBindNativeMethod = nullptr;
 
-static bool HookReplacedBindNativeMethod(BSScript::IVirtualMachine* apThis, NativeFunction* apFunction)
+static bool TP_MAKE_THISCALL(HookReplacedBindNativeMethod, BSScript::IVirtualMachine, NativeFunction* apFunction)
 {
     RecordPapyrusFunction(apFunction);
 
-    return RealReplacedBindNativeMethod(apThis, apFunction);
+    return TiltedPhoques::ThisCall(RealReplacedBindNativeMethod, apThis, apFunction);
 }
 
 static void RecordNativesOfReplacedVM(BSScript::IVirtualMachine* apVm) noexcept
 {
+    // Vtable index (byte offset 0xC0), as in IVirtualMachine.
     constexpr size_t kBindNativeMethodSlot = 0x18;
 
     if (!apVm || RealReplacedBindNativeMethod)
         return;
 
-    void** pVtable = *reinterpret_cast<void***>(apVm);
-    void** pSlot = &pVtable[kBindNativeMethodSlot];
+    void** pSlot = &(*reinterpret_cast<void***>(apVm))[kBindNativeMethodSlot];
     if (*pSlot == s_pGameBindNativeMethod || *pSlot == reinterpret_cast<void*>(&HookReplacedBindNativeMethod))
         return;
+
+    // Name the module the replacement comes from, for logs.
+    char moduleName[MAX_PATH] = "unknown module";
+    HMODULE module = nullptr;
+    if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, static_cast<LPCSTR>(*pSlot), &module))
+        GetModuleFileNameA(module, moduleName, MAX_PATH);
 
     DWORD oldProtect = 0;
     if (!VirtualProtect(pSlot, sizeof(void*), PAGE_READWRITE, &oldProtect))
     {
-        spdlog::error("Papyrus: the VM was replaced, but its BindNativeMethod can't be hooked; natives won't be recorded");
+        spdlog::error("Papyrus: the script VM comes from {} and its BindNativeMethod can't be hooked; natives won't be recorded", moduleName);
         return;
     }
 
@@ -147,7 +153,7 @@ static void RecordNativesOfReplacedVM(BSScript::IVirtualMachine* apVm) noexcept
     *pSlot = reinterpret_cast<void*>(&HookReplacedBindNativeMethod);
     VirtualProtect(pSlot, sizeof(void*), oldProtect, &oldProtect);
 
-    spdlog::info("Papyrus: the VM was replaced (Open Papyrus?), recording natives through its BindNativeMethod at {}", reinterpret_cast<void*>(RealReplacedBindNativeMethod));
+    spdlog::info("Papyrus: the script VM comes from {}, recording natives through its BindNativeMethod", moduleName);
 }
 
 void TP_MAKE_THISCALL(HookBindEverythingToScript, BSScript::IVirtualMachine*)
@@ -223,6 +229,7 @@ static TiltedPhoques::Initializer s_vmHooks(
         // POINTER_SKYRIMSE(TCompareVariables, s_compareVariables, 105220);
 
         RealRegisterPapyrusFunction = s_registerPapyrusFunction.Get();
+        // Before TP_HOOK below turns RealRegisterPapyrusFunction into the trampoline.
         s_pGameBindNativeMethod = reinterpret_cast<void*>(RealRegisterPapyrusFunction);
         RealBindEverythingToScript = s_bindEverythingToScript.Get();
         RealSignaturesMatch = s_signaturesMatch.Get();
