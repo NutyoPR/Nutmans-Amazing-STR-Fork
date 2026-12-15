@@ -20,6 +20,8 @@ TP_THIS_FUNCTION(TSignaturesMatch, bool, BSScript::NativeFunction, BSScript::Nat
 TP_THIS_FUNCTION(TCompareVariables, int64_t, void, BSScript::Variable*, BSScript::Variable*);
 
 TRegisterPapyrusFunction* RealRegisterPapyrusFunction = nullptr;
+// The game's VirtualMachine::BindNativeMethod (104788) before our detour, to tell the game's VM from a replacement.
+static void* s_pGameBindNativeMethod = nullptr;
 TBindEverythingToScript* RealBindEverythingToScript = nullptr;
 TSignaturesMatch* RealSignaturesMatch = nullptr;
 TCompareVariables* RealCompareVariables = nullptr;
@@ -78,7 +80,8 @@ bool SendSubGraphEventUnsynced(TESObjectREFR* apRef, const char* acpEventName) n
     return s_sendEventToSubGraphs.Get()(spManager.get(), &cEventName);
 }
 
-void TP_MAKE_THISCALL(HookRegisterPapyrusFunction, BSScript::IVirtualMachine, NativeFunction* apFunction)
+// Records a native as the VM binds it: PapyrusService looks natives up by name, and two of them get hooked here.
+static void RecordPapyrusFunction(NativeFunction* apFunction) noexcept
 {
     auto& runner = World::Get().GetRunner();
 
@@ -99,12 +102,58 @@ void TP_MAKE_THISCALL(HookRegisterPapyrusFunction, BSScript::IVirtualMachine, Na
         TP_HOOK_IMMEDIATE(&RealPlaySubGraphAnimation, HookPlaySubGraphAnimation);
         spdlog::info("Hooked Actor.PlaySubGraphAnimation at {}", apFunction->functionAddress);
     }
+}
+
+void TP_MAKE_THISCALL(HookRegisterPapyrusFunction, BSScript::IVirtualMachine, NativeFunction* apFunction)
+{
+    RecordPapyrusFunction(apFunction);
 
     TiltedPhoques::ThisCall(RealRegisterPapyrusFunction, apThis, apFunction);
 }
 
+// Open Papyrus replaces the game's VirtualMachine with its own, so the detour on the game's BindNativeMethod never
+// runs and no native gets recorded. Its VM keeps the IVirtualMachine interface (BindNativeMethod is still slot 0x18)
+// and is in place before the game binds its natives, so we take over that slot of the replacement instead.
+using TReplacedBindNativeMethod = bool(BSScript::IVirtualMachine*, NativeFunction*);
+static TReplacedBindNativeMethod* RealReplacedBindNativeMethod = nullptr;
+
+static bool HookReplacedBindNativeMethod(BSScript::IVirtualMachine* apThis, NativeFunction* apFunction)
+{
+    RecordPapyrusFunction(apFunction);
+
+    return RealReplacedBindNativeMethod(apThis, apFunction);
+}
+
+static void RecordNativesOfReplacedVM(BSScript::IVirtualMachine* apVm) noexcept
+{
+    constexpr size_t kBindNativeMethodSlot = 0x18;
+
+    if (!apVm || RealReplacedBindNativeMethod)
+        return;
+
+    void** pVtable = *reinterpret_cast<void***>(apVm);
+    void** pSlot = &pVtable[kBindNativeMethodSlot];
+    if (*pSlot == s_pGameBindNativeMethod || *pSlot == reinterpret_cast<void*>(&HookReplacedBindNativeMethod))
+        return;
+
+    DWORD oldProtect = 0;
+    if (!VirtualProtect(pSlot, sizeof(void*), PAGE_READWRITE, &oldProtect))
+    {
+        spdlog::error("Papyrus: the VM was replaced, but its BindNativeMethod can't be hooked; natives won't be recorded");
+        return;
+    }
+
+    RealReplacedBindNativeMethod = reinterpret_cast<TReplacedBindNativeMethod*>(*pSlot);
+    *pSlot = reinterpret_cast<void*>(&HookReplacedBindNativeMethod);
+    VirtualProtect(pSlot, sizeof(void*), oldProtect, &oldProtect);
+
+    spdlog::info("Papyrus: the VM was replaced (Open Papyrus?), recording natives through its BindNativeMethod at {}", reinterpret_cast<void*>(RealReplacedBindNativeMethod));
+}
+
 void TP_MAKE_THISCALL(HookBindEverythingToScript, BSScript::IVirtualMachine*)
 {
+    RecordNativesOfReplacedVM(*apThis);
+
     (*apThis)->BindNativeMethod(new BSScript::IsRemotePlayerFunc("IsRemotePlayer", "SkyrimTogetherUtils", PapyrusFunctions::IsRemotePlayer, BSScript::Variable::kBoolean));
     (*apThis)->BindNativeMethod(new BSScript::IsPlayerFunc("IsPlayer", "SkyrimTogetherUtils", PapyrusFunctions::IsPlayer, BSScript::Variable::kBoolean));
     (*apThis)->BindNativeMethod(new BSScript::DidLaunchSkyrimTogetherFunc("DidLaunchSkyrimTogether", "SkyrimTogetherVerifyLaunchScript", PapyrusFunctions::DidLaunchSkyrimTogether, BSScript::Variable::kBoolean));
@@ -174,6 +223,7 @@ static TiltedPhoques::Initializer s_vmHooks(
         // POINTER_SKYRIMSE(TCompareVariables, s_compareVariables, 105220);
 
         RealRegisterPapyrusFunction = s_registerPapyrusFunction.Get();
+        s_pGameBindNativeMethod = reinterpret_cast<void*>(RealRegisterPapyrusFunction);
         RealBindEverythingToScript = s_bindEverythingToScript.Get();
         RealSignaturesMatch = s_signaturesMatch.Get();
         // RealCompareVariables = s_compareVariables.Get();
