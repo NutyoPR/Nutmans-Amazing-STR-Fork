@@ -25,6 +25,13 @@ struct OwnerComponent
     Player* pOwner;
     uint32_t OwnershipEpoch;
     Vector<const Player*> InvalidOwners{};
-    // Players whose own copy of this runtime NPC was matched to it, see CharacterService::AdoptMatchingRuntimeNpc.
+    // Players whose own copy of this runtime NPC is currently matched to it, see CharacterService::AdoptMatchingRuntimeNpc.
+    // An entry lives only as long as that binding: the client drops it when it cancels the request or unloads its copy,
+    // and it goes when the player becomes the owner or leaves.
     Vector<uint32_t> AdoptedByPlayerIds{};
+
+    void DropAdoption(uint32_t aPlayerId) noexcept
+    {
+        AdoptedByPlayerIds.erase(std::remove(AdoptedByPlayerIds.begin(), AdoptedByPlayerIds.end(), aPlayerId), AdoptedByPlayerIds.end());
+    }
 };

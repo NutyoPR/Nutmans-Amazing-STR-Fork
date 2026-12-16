@@ -8,7 +8,10 @@
 enum class OwnershipReleaseReason : uint8_t
 {
     Relinquish,
-    DeclineGrant
+    DeclineGrant,
+    // Not a release of ownership: the client no longer holds the remote copy it was matched to when the server
+    // adopted its own runtime NPC (see the server's CharacterService::AdoptMatchingRuntimeNpc).
+    DropAdoptedCopy
 };
 
 struct RequestOwnershipTransfer final : ClientMessage

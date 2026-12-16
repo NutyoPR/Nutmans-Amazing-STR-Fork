@@ -4,6 +4,7 @@
 #include <World.h>
 
 #include <Events/CharacterSpawnedEvent.h>
+#include <Events/PlayerLeaveEvent.h>
 #include <Events/CharacterExteriorCellChangeEvent.h>
 #include <Events/CharacterInteriorCellChangeEvent.h>
 #include <Events/PlayerEnterWorldEvent.h>
@@ -95,6 +96,7 @@ CharacterService::CharacterService(World& aWorld, entt::dispatcher& aDispatcher)
     , m_syncExperienceConnection(aDispatcher.sink<PacketEvent<SyncExperienceRequest>>().connect<&CharacterService::OnSyncExperienceRequest>(this))
     , m_dialogueConnection(aDispatcher.sink<PacketEvent<DialogueRequest>>().connect<&CharacterService::OnDialogueRequest>(this))
     , m_subtitleConnection(aDispatcher.sink<PacketEvent<SubtitleRequest>>().connect<&CharacterService::OnSubtitleRequest>(this))
+    , m_playerLeaveConnection(aDispatcher.sink<PlayerLeaveEvent>().connect<&CharacterService::OnPlayerLeave>(this))
 {
 }
 
@@ -280,6 +282,17 @@ void CharacterService::OnAssignCharacterRequest(const PacketEvent<AssignCharacte
     CreateCharacter(acMessage);
 }
 
+void CharacterService::OnPlayerLeave(const PlayerLeaveEvent& acEvent) const noexcept
+{
+    if (!acEvent.pPlayer)
+        return;
+
+    // A player who comes back registers fresh actors, so none of its old adoptions may hold a match back.
+    const uint32_t cPlayerId = acEvent.pPlayer->GetId();
+    for (const auto entity : m_world.view<OwnerComponent>())
+        m_world.get<OwnerComponent>(entity).DropAdoption(cPlayerId);
+}
+
 void CharacterService::OnOwnershipTransferRequest(const PacketEvent<RequestOwnershipTransfer>& acMessage) const noexcept
 {
     const auto& message = acMessage.Packet;
@@ -294,6 +307,16 @@ void CharacterService::OnOwnershipTransferRequest(const PacketEvent<RequestOwner
     }
 
     auto& ownerComponent = view.get<OwnerComponent>(*it);
+
+    if (message.Reason == OwnershipReleaseReason::DropAdoptedCopy)
+    {
+        const auto cBefore = ownerComponent.AdoptedByPlayerIds.size();
+        ownerComponent.DropAdoption(acMessage.pPlayer->GetId());
+        if (ownerComponent.AdoptedByPlayerIds.size() != cBefore)
+            spdlog::info("[SpawnDiag] '{}' let go of adopted runtime NPC entity {:X}", GetPlayerName(acMessage.pPlayer), message.ServerId);
+        return;
+    }
+
     if (ownerComponent.GetOwner() != acMessage.pPlayer || ownerComponent.OwnershipEpoch != message.OwnershipEpoch)
     {
         const uint32_t ownerId = ownerComponent.GetOwner() ? ownerComponent.GetOwner()->GetId() : 0;
@@ -1075,6 +1098,8 @@ bool CharacterService::TransferOwnership(Player* apPlayer, const entt::entity aE
 
     ownerComponent.SetOwner(apPlayer);
     ownerComponent.OwnershipEpoch = newEpoch;
+    // The new owner holds the NPC through ownership now, not through an adopted copy.
+    ownerComponent.DropAdoption(apPlayer->GetId());
     if (aResetInvalidOwners)
         ownerComponent.InvalidOwners.clear();
 
