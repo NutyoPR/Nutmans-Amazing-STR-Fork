@@ -517,6 +517,34 @@ void QuestService::OnQuestUpdate(const NotifyQuestUpdate& aUpdate) noexcept
         return;
     }
 
+    // Like the game, never restart a run once quest that's already done here, which would hand out its rewards again
+    const bool cIsStartOrStage = aUpdate.Status == NotifyQuestUpdate::Started || aUpdate.Status == NotifyQuestUpdate::StageUpdate;
+    if (cIsStartOrStage && (pQuest->flags & TESQuest::Flags::RunOnce) && (pQuest->flags & TESQuest::Flags::Completed))
+    {
+        spdlog::info("Remote quest {:X} is a completed run once quest here, ignoring stage {}", formId, aUpdate.Stage);
+        return;
+    }
+
+    // A party member who is behind runs the story quests' early stages again (MQ Dragon Rising, The Way of the Voice when
+    // they reach Riverwood). Applying them here brings back the objectives of a quest that's finished or further along.
+    // Radiant and misc quests can legitimately start over, so this only covers the story lines.
+    const bool cIsStoryQuest = pQuest->type != TESQuest::Type::None && pQuest->type != TESQuest::Type::Miscellaneous && pQuest->type != TESQuest::Type::SideQuest;
+    if (cIsStartOrStage && cIsStoryQuest)
+    {
+        const char* cpSkipReason = nullptr;
+        if (pQuest->flags & TESQuest::Flags::Completed)
+            cpSkipReason = "the quest is completed here";
+        else if (!pQuest->IsStopped() && (pQuest->IsStageReached(aUpdate.Stage) || pQuest->currentStage > aUpdate.Stage))
+            cpSkipReason = "the quest is further along here";
+
+        if (cpSkipReason)
+        {
+            spdlog::warn("[QuestDiag] Ignoring remote {} {} for story quest {:X} ({}), {}, current stage {}", aUpdate.Status == NotifyQuestUpdate::Started ? "start at stage" : "stage",
+                         aUpdate.Stage, formId, pQuest->fullName.value.AsAscii(), cpSkipReason, pQuest->currentStage);
+            return;
+        }
+    }
+
     if (aUpdate.Status == NotifyQuestUpdate::StageUpdate && pQuest->IsStageReached(aUpdate.Stage))
     {
         spdlog::info("Remote quest {:X} already reached stage {}, current stage: {}", formId, aUpdate.Stage, pQuest->currentStage);
