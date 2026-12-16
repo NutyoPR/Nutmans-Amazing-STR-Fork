@@ -105,6 +105,7 @@ void DroppedItemService::OnDisconnected(const DisconnectedEvent&) noexcept
     for (const uint32_t serverId : pendingIds)
         DiscardPendingSpawn(serverId);
     m_pendingSpawns.clear();
+    m_noHandleServerIds.clear();
 }
 
 void DroppedItemService::OnDropItem(const DropItemEvent& acEvent) noexcept
@@ -221,6 +222,9 @@ void DroppedItemService::OnNotifyDroppedItemsSpawn(const NotifyDroppedItemsSpawn
             continue;
         }
 
+        if (m_noHandleServerIds.contains(data.ServerId))
+            continue;
+
         // A spawn that may need a retry slot only starts if one is free, so a created reference is never left untracked.
         if (m_pendingSpawns.size() >= cMaxPendingSpawns)
         {
@@ -239,8 +243,12 @@ void DroppedItemService::OnNotifyDroppedItemsSpawn(const NotifyDroppedItemsSpawn
         if (result == SpawnResult::Unresolved)
             QueueRetry(data, state);
         else
+        {
+            if (result == SpawnResult::NoHandle)
+                m_noHandleServerIds.insert(data.ServerId);
             spdlog::warn("{}: cannot spawn dropped item {:X} ({:X}:{:X}), {}", __FUNCTION__, data.ServerId, data.Item.BaseId.ModId, data.Item.BaseId.BaseId,
-                         result == SpawnResult::Permanent ? "its form, cell or worldspace is missing" : "the engine returned no handle");
+                         result == SpawnResult::Permanent ? "its form, cell or worldspace is missing" : "the engine returned no handle, not creating it again");
+        }
     }
 }
 
@@ -478,6 +486,7 @@ void DroppedItemService::OnNotifyDroppedItemsRemove(const NotifyDroppedItemsRemo
     {
         // A removed item must never reappear from a late retry.
         DiscardPendingSpawn(serverId);
+        m_noHandleServerIds.erase(serverId);
 
         TrackedItem* pItem = FindByServerId(serverId);
 #if !IS_MASTER
@@ -655,7 +664,7 @@ TESObjectREFR* DroppedItemService::SpawnItem(const DroppedItemData& acData, Spaw
     const uint32_t cHandle = ModManager::Get()->SpawnReferenceHandle(pBaseForm, position, rotation, pCell, pWorldSpace);
     if (!cHandle)
     {
-        spdlog::warn("{}: the engine returned no handle for dropped item {:X}; not creating it again", __FUNCTION__, acData.ServerId);
+        spdlog::debug("{}: the engine returned no handle for dropped item {:X}", __FUNCTION__, acData.ServerId);
         aResult = SpawnResult::NoHandle;
         return nullptr;
     }

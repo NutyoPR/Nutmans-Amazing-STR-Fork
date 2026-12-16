@@ -131,6 +131,9 @@ private:
         uint32_t Attempts{};
     };
     Vector<OrphanedHandle> m_orphanedHandles{};
+    // Drops whose creation returned no handle this session. A reference may still have been placed, so a later spawn
+    // notification for them (e.g. after leaving and re-entering range) does not create again.
+    Set<uint32_t> m_noHandleServerIds{};
     double m_timeUntilOrphanCheck{};
 
     entt::scoped_connection m_updateConnection;
