@@ -395,6 +395,18 @@ void Actor::StopCombat() noexcept
     s_pStopCombat(this);
 }
 
+bool Actor::IsInFaction(TESFaction* apFaction) const noexcept
+{
+    PAPYRUS_FUNCTION(bool, Actor, IsInFaction, TESFaction*);
+    return s_pIsInFaction(this, apFaction);
+}
+
+void Actor::SetCriticalStage(uint32_t aStage) noexcept
+{
+    PAPYRUS_FUNCTION(void, Actor, SetCriticalStage, int);
+    s_pSetCriticalStage(this, static_cast<int>(aStage));
+}
+
 bool Actor::RemoveSpell(MagicItem* apSpell) noexcept
 {
     if (!apSpell)

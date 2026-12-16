@@ -231,6 +231,9 @@ void CharacterService::OnActorAdded(const ActorAddedEvent& acEvent) noexcept
 {
     Actor* pActor = Cast<Actor>(TESForm::GetById(acEvent.FormId));
 
+    // Back in the loaded area, so its cell is attached again and the bones stay for now
+    std::erase(m_pendingDragonCleanups, acEvent.FormId);
+
     if (acEvent.FormId == 0x14)
     {
         pActor->GetExtension()->SetPlayer(true);
@@ -266,7 +269,10 @@ void CharacterService::OnActorAdded(const ActorAddedEvent& acEvent) noexcept
 void CharacterService::OnActorRemoved(const ActorRemovedEvent& acEvent) noexcept
 {
     if (auto* pActor = Cast<Actor>(TESForm::GetById(acEvent.FormId)))
+    {
         pActor->GetExtension()->Reconciliation = ActorExtension::ReconciliationStage::None;
+        QueueAbsorbedDragonCleanup(pActor);
+    }
 
     m_pendingLeveledConforms.erase(acEvent.FormId);
 
@@ -304,6 +310,64 @@ void CharacterService::OnUpdate(const UpdateEvent& acUpdateEvent) noexcept
     RunExperienceUpdates();
     ApplyCachedWeaponDraws(acUpdateEvent);
     ProcessLeveledConforms();
+    RunAbsorbedDragonCleanups();
+}
+
+// The vanilla dragon script keeps a dragon's bones forever once its soul is absorbed, and the game can carry them along
+// with the player ("stalking" dragon skeletons), which the remote dragons of a session make much more common. Do what
+// the community script fix does: once an absorbed dragon's cell is no longer attached, end its disintegration so the
+// bones are removed. MQKillDragonScript puts a dragon in MQKillDragonFaction when the absorb sequence is done.
+void CharacterService::QueueAbsorbedDragonCleanup(Actor* apActor) noexcept
+{
+    constexpr uint32_t cMQKillDragonFaction = 0x35D62; // Skyrim.esm
+    constexpr uint32_t cDurnehviirBase = 0x30D8;       // Dawnguard.esm, he's resummoned from the Soul Cairn
+
+    if (!apActor || apActor->IsDeleted() || !apActor->IsDragon() || !apActor->IsDead())
+        return;
+
+    if (const Mod* pDawnguard = ModManager::Get()->GetByName("Dawnguard.esm"); pDawnguard && apActor->baseForm && apActor->baseForm->formID == pDawnguard->GetFormId(cDurnehviirBase))
+        return;
+
+    auto* pFaction = Cast<TESFaction>(TESForm::GetById(cMQKillDragonFaction));
+    if (!pFaction || !apActor->IsInFaction(pFaction))
+        return;
+
+    if (std::find(m_pendingDragonCleanups.begin(), m_pendingDragonCleanups.end(), apActor->formID) == m_pendingDragonCleanups.end())
+        m_pendingDragonCleanups.push_back(apActor->formID);
+}
+
+void CharacterService::RunAbsorbedDragonCleanups() noexcept
+{
+    constexpr uint32_t cCritStageDisintegrateEnd = 4;
+
+    if (m_pendingDragonCleanups.empty())
+        return;
+
+    // The script fix polls every half game hour; once a second is plenty.
+    const auto cNow = std::chrono::steady_clock::now();
+    if (cNow - m_lastDragonCleanup < std::chrono::seconds(1))
+        return;
+    m_lastDragonCleanup = cNow;
+
+    Vector<uint32_t> stillWaiting;
+    for (const uint32_t cFormId : m_pendingDragonCleanups)
+    {
+        Actor* pActor = Cast<Actor>(TESForm::GetById(cFormId));
+        if (!pActor || pActor->IsDeleted() || !pActor->IsDead())
+            continue;
+
+        const TESObjectCELL* pCell = pActor->GetParentCellEx();
+        if (pCell && pCell->IsAttached())
+        {
+            stillWaiting.push_back(cFormId);
+            continue;
+        }
+
+        spdlog::info("[SpawnDiag] Removing the bones of absorbed dragon {:X} now that its cell is unloaded", cFormId);
+        pActor->SetCriticalStage(cCritStageDisintegrateEnd);
+    }
+
+    m_pendingDragonCleanups = std::move(stillWaiting);
 }
 
 void CharacterService::OnConnected(const ConnectedEvent& acConnectedEvent) const noexcept

@@ -1,4 +1,5 @@
 #pragma once
+#include <chrono>
 #include "Structs/Inventory.h"
 #include "Structs/ActorData.h"
 
@@ -102,6 +103,8 @@ private:
     ActorData BuildActorData(Actor* apActor) const noexcept;
     void ApplyLeveledNpcPick(Actor* apActor, const GameId& acPickId) const noexcept;
     void ProcessLeveledConforms() noexcept;
+    void QueueAbsorbedDragonCleanup(Actor* apActor) noexcept;
+    void RunAbsorbedDragonCleanups() noexcept;
 
     void RunLocalUpdates() const noexcept;
     void RunRemoteUpdates() noexcept;
@@ -135,6 +138,10 @@ private:
     // Actor form ID -> pick form ID. The active stage lives in ActorExtension.
     // Written from const message handlers, drained by ProcessLeveledConforms.
     mutable Map<uint32_t, uint32_t> m_pendingLeveledConforms{};
+
+    // Dead dragons whose soul was absorbed and that left the loaded area, waiting for their cell to detach
+    Vector<uint32_t> m_pendingDragonCleanups{};
+    std::chrono::steady_clock::time_point m_lastDragonCleanup{};
 
     entt::scoped_connection m_referenceAddedConnection;
     entt::scoped_connection m_referenceRemovedConnection;
