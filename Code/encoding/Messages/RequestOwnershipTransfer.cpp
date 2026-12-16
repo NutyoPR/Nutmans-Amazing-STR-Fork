@@ -8,6 +8,13 @@ void RequestOwnershipTransfer::SerializeRaw(TiltedPhoques::Buffer::Writer& aWrit
     WorldSpaceId.Serialize(aWriter);
     CellId.Serialize(aWriter);
     Position.Serialize(aWriter);
+
+    if (Reason == OwnershipReleaseReason::DropAdoptedCopy)
+    {
+        Serialization::WriteBool(aWriter, HasAdoptionCookie);
+        if (HasAdoptionCookie)
+            Serialization::WriteVarInt(aWriter, AdoptionCookie);
+    }
 }
 
 void RequestOwnershipTransfer::DeserializeRaw(TiltedPhoques::Buffer::Reader& aReader) noexcept
@@ -22,4 +29,11 @@ void RequestOwnershipTransfer::DeserializeRaw(TiltedPhoques::Buffer::Reader& aRe
     WorldSpaceId.Deserialize(aReader);
     CellId.Deserialize(aReader);
     Position.Deserialize(aReader);
+
+    if (Reason == OwnershipReleaseReason::DropAdoptedCopy)
+    {
+        HasAdoptionCookie = Serialization::ReadBool(aReader);
+        if (HasAdoptionCookie)
+            AdoptionCookie = Serialization::ReadVarInt(aReader) & 0xFFFFFFFF;
+    }
 }

@@ -293,9 +293,50 @@ void CharacterService::OnPlayerLeave(const PlayerLeaveEvent& acEvent) const noex
         m_world.get<OwnerComponent>(entity).DropAdoption(cPlayerId);
 }
 
+// The client no longer holds the copy the server matched for it. A release with a cookie names the assignment request
+// (it can come before the client knows the server id, when it cancels a request it is still waiting on), so it never
+// clears a match made for a newer request. A release without one is for the copy the client holds on that server id.
+void CharacterService::ReleaseAdoption(Player* apPlayer, const RequestOwnershipTransfer& acMessage) const noexcept
+{
+    const uint32_t cPlayerId = apPlayer->GetId();
+
+    auto release = [&](entt::entity aEntity, OwnerComponent& aOwner)
+    {
+        const bool cReleased = acMessage.HasAdoptionCookie ? aOwner.DropAdoption(cPlayerId, acMessage.AdoptionCookie) : aOwner.DropAdoption(cPlayerId);
+        if (cReleased)
+            spdlog::info("[SpawnDiag] '{}' released adopted runtime NPC entity {:X}{}", GetPlayerName(apPlayer), World::ToInteger(aEntity),
+                         acMessage.HasAdoptionCookie ? fmt::format(" (cookie {:X})", acMessage.AdoptionCookie) : std::string());
+        return cReleased;
+    };
+
+    auto view = m_world.view<OwnerComponent>();
+    if (acMessage.ServerId != 0)
+    {
+        const auto cEntity = static_cast<entt::entity>(acMessage.ServerId);
+        if (view.contains(cEntity))
+            release(cEntity, view.get<OwnerComponent>(cEntity));
+        return;
+    }
+
+    if (!acMessage.HasAdoptionCookie)
+        return;
+
+    for (const auto entity : view)
+    {
+        if (release(entity, view.get<OwnerComponent>(entity)))
+            return;
+    }
+}
+
 void CharacterService::OnOwnershipTransferRequest(const PacketEvent<RequestOwnershipTransfer>& acMessage) const noexcept
 {
     const auto& message = acMessage.Packet;
+
+    if (message.Reason == OwnershipReleaseReason::DropAdoptedCopy)
+    {
+        ReleaseAdoption(acMessage.pPlayer, message);
+        return;
+    }
 
     const entt::entity cEntity = static_cast<entt::entity>(message.ServerId);
     const auto view = m_world.view<OwnerComponent, CharacterComponent, CellIdComponent, MovementComponent>();
@@ -308,14 +349,6 @@ void CharacterService::OnOwnershipTransferRequest(const PacketEvent<RequestOwner
 
     auto& ownerComponent = view.get<OwnerComponent>(*it);
 
-    if (message.Reason == OwnershipReleaseReason::DropAdoptedCopy)
-    {
-        const auto cBefore = ownerComponent.AdoptedByPlayerIds.size();
-        ownerComponent.DropAdoption(acMessage.pPlayer->GetId());
-        if (ownerComponent.AdoptedByPlayerIds.size() != cBefore)
-            spdlog::info("[SpawnDiag] '{}' let go of adopted runtime NPC entity {:X}", GetPlayerName(acMessage.pPlayer), message.ServerId);
-        return;
-    }
 
     if (ownerComponent.GetOwner() != acMessage.pPlayer || ownerComponent.OwnershipEpoch != message.OwnershipEpoch)
     {
@@ -822,7 +855,7 @@ bool CharacterService::AdoptMatchingRuntimeNpc(const PacketEvent<AssignCharacter
         if (owner.GetOwner() == pPlayer || !owner.GetOwner())
             continue;
 
-        if (std::find(owner.AdoptedByPlayerIds.begin(), owner.AdoptedByPlayerIds.end(), pPlayer->GetId()) != owner.AdoptedByPlayerIds.end())
+        if (owner.IsAdoptedBy(pPlayer->GetId()))
             continue;
 
         const float cDistance = glm::distance(view.get<MovementComponent>(entity).Position, glm::vec3(message.Position));
@@ -837,10 +870,10 @@ bool CharacterService::AdoptMatchingRuntimeNpc(const PacketEvent<AssignCharacter
         return false;
 
     auto& owner = view.get<OwnerComponent>(*best);
-    owner.AdoptedByPlayerIds.push_back(pPlayer->GetId());
+    owner.Adoptions.push_back({pPlayer->GetId(), message.Cookie});
 
-    spdlog::warn("[SpawnDiag] ADOPT runtime NPC from '{}', base {:X}:{:X}, pick {:X}:{:X}, gets entity {:X} from '{}' instead of a new one, {:.0f} units apart",
-                 GetPlayerName(pPlayer), message.FormId.ModId, message.FormId.BaseId, message.LeveledNpcPickId.ModId, message.LeveledNpcPickId.BaseId,
+    spdlog::warn("[SpawnDiag] ADOPT (cookie {:X}) runtime NPC from '{}', base {:X}:{:X}, pick {:X}:{:X}, gets entity {:X} from '{}' instead of a new one, {:.0f} units apart",
+                 message.Cookie, GetPlayerName(pPlayer), message.FormId.ModId, message.FormId.BaseId, message.LeveledNpcPickId.ModId, message.LeveledNpcPickId.BaseId,
                  World::ToInteger(*best), GetPlayerName(owner.GetOwner()), bestDistance);
 
     AssignCharacterResponse response{};

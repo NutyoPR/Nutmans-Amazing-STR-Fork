@@ -69,6 +69,7 @@ protected:
     void OnDialogueRequest(const PacketEvent<DialogueRequest>& acMessage) const noexcept;
     void OnSubtitleRequest(const PacketEvent<SubtitleRequest>& acMessage) const noexcept;
     void OnPlayerLeave(const PlayerLeaveEvent& acEvent) const noexcept;
+    void ReleaseAdoption(Player* apPlayer, const RequestOwnershipTransfer& acMessage) const noexcept;
 
     void CreateCharacter(const PacketEvent<AssignCharacterRequest>& acMessage) const noexcept;
     bool AdoptMatchingRuntimeNpc(const PacketEvent<AssignCharacterRequest>& acMessage) const noexcept;

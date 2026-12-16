@@ -183,16 +183,19 @@ void CharacterService::DeclineOwnership(const uint32_t aServerId, const uint32_t
     m_transport.Send(request);
 }
 
-void CharacterService::DropAdoptedCopy(const uint32_t aServerId) const noexcept
+void CharacterService::DropAdoptedCopy(const uint32_t aServerId, const std::optional<uint32_t> aCookie) const noexcept
 {
-    if (aServerId == 0)
+    if (aServerId == 0 && !aCookie)
         return;
 
     // The server may have matched our runtime actor to its own NPC and reserved that match for us. Tell it the match is
     // gone, so the next actor our game creates for this encounter can be matched again. The server ignores it otherwise.
+    // With a cookie only the match made for that request is released, so a late release never clears a newer one.
     RequestOwnershipTransfer request{};
     request.ServerId = aServerId;
     request.Reason = OwnershipReleaseReason::DropAdoptedCopy;
+    request.HasAdoptionCookie = aCookie.has_value();
+    request.AdoptionCookie = aCookie.value_or(0);
     m_transport.Send(request);
 }
 
@@ -575,7 +578,7 @@ void CharacterService::OnAssignCharacter(const AssignCharacterResponse& acMessag
         if (acMessage.Owner)
             DeclineOwnership(acMessage.ServerId, acMessage.OwnershipEpoch);
         else
-            DropAdoptedCopy(acMessage.ServerId);
+            DropAdoptedCopy(acMessage.ServerId, acMessage.Cookie);
 
         if (m_world.valid(cEntity))
             m_world.destroy(cEntity);
@@ -586,7 +589,7 @@ void CharacterService::OnAssignCharacter(const AssignCharacterResponse& acMessag
     if (acMessage.OwnershipEpoch == 0)
     {
         if (!acMessage.Owner)
-            DropAdoptedCopy(acMessage.ServerId);
+            DropAdoptedCopy(acMessage.ServerId, acMessage.Cookie);
         spdlog::warn("Ignored assignment for actor {:X} because the server returned an invalid ownership epoch", acMessage.ServerId);
         return;
     }
@@ -597,7 +600,7 @@ void CharacterService::OnAssignCharacter(const AssignCharacterResponse& acMessag
         if (acMessage.Owner)
             DeclineOwnership(acMessage.ServerId, acMessage.OwnershipEpoch);
         else
-            DropAdoptedCopy(acMessage.ServerId);
+            DropAdoptedCopy(acMessage.ServerId, acMessage.Cookie);
 
         if (m_world.valid(cEntity))
             m_world.destroy(cEntity);
@@ -612,7 +615,7 @@ void CharacterService::OnAssignCharacter(const AssignCharacterResponse& acMessag
         if (acMessage.Owner)
             DeclineOwnership(acMessage.ServerId, acMessage.OwnershipEpoch);
         else
-            DropAdoptedCopy(acMessage.ServerId);
+            DropAdoptedCopy(acMessage.ServerId, acMessage.Cookie);
 
         spdlog::warn("Discarded assignment for actor {:X} because form {:X} is unavailable", acMessage.ServerId, formIdComponent->Id);
         m_world.destroy(cEntity);
@@ -2053,7 +2056,7 @@ void CharacterService::CancelServerAssignment(const entt::entity aEntity, const 
 
         // Only runtime actors are ever matched to a server NPC they did not create.
         if (!pActor || pActor->IsTemporary())
-            DropAdoptedCopy(m_world.get<RemoteComponent>(aEntity).Id);
+            DropAdoptedCopy(m_world.get<RemoteComponent>(aEntity).Id, std::nullopt);
 
         if (pActor)
         {
@@ -2078,6 +2081,12 @@ void CharacterService::CancelServerAssignment(const entt::entity aEntity, const 
     {
         auto& waitingComponent = m_world.get<WaitingForAssignmentComponent>(aEntity);
         waitingComponent.Cancelled = true;
+
+        // Release a match the server may already have made for this request now, before this actor can come back and
+        // register again: the reply can still be on its way, and the late release it triggers names only this cookie.
+        Actor* pActor = Cast<Actor>(TESForm::GetById(aFormId));
+        if (!pActor || pActor->IsTemporary())
+            DropAdoptedCopy(0, waitingComponent.Cookie);
         return;
     }
 
