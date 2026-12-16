@@ -1,7 +1,8 @@
 name: Quick test build (1.7.104)
 
-# Private test builds: Skyrim 1.7.104 only, with xmake's compile cache kept between runs so a small change only
-# recompiles what it touches. Every push to a branch other than main builds; main stays absol's release.
+# Private test builds: Skyrim 1.7.104 only, with xmake's packages cached between runs. No compile cache: the project
+# turns xmake's off (xmake.lua), and xmake also skips it on CI and for MSVC. Every push to a branch other than main
+# builds; main stays absol's release.
 on:
   push:
     branches-ignore:
@@ -44,14 +45,6 @@ jobs:
           path: ~/AppData/Local/.xmake/packages
           key: ${{ runner.os }}-xmake-${{ hashFiles('**/xmake.lua') }}
 
-      # Compiled objects from earlier runs. Each run saves a new entry and restores the newest one.
-      - name: Cache compiled objects
-        uses: actions/cache@v6
-        with:
-          path: build/.build_cache
-          key: ${{ runner.os }}-buildcache-${{ env.BUILD_MODE }}-${{ github.run_id }}
-          restore-keys: ${{ runner.os }}-buildcache-${{ env.BUILD_MODE }}-
-
       - name: Setup xmake
         uses: xmake-io/github-action-setup-xmake@v1
         with:
@@ -60,7 +53,7 @@ jobs:
           actions-cache-key: windows-2022
 
       - name: Configure xmake and install dependencies
-        run: xmake config --plat=windows --arch=x64 --mode="$BUILD_MODE" --skyrim_version="$SKYRIM_VERSION" --ccache=y --yes
+        run: xmake config --plat=windows --arch=x64 --mode="$BUILD_MODE" --skyrim_version="$SKYRIM_VERSION" --yes
 
       - name: Build with xmake
         run: |
