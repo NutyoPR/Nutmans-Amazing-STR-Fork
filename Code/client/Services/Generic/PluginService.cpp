@@ -39,6 +39,10 @@ ChannelHandle PluginService::RegisterScopedChannel(const char* apName, ChannelSc
     }
 
     m_channels.push_back({cName, aScope, {}, aOnMessage, aOnPartyChanged});
+    // Picked up by the next World update. A channel registered mid-session gets a join for each peer
+    // already present on that update, just like one registered before connecting.
+    if (aScope == ChannelScope::Nearby)
+        m_hasNearbyChannel = true;
     return static_cast<ChannelHandle>(m_channels.size());
 }
 
@@ -145,12 +149,20 @@ void PluginService::Update() noexcept
     const auto& party = world.GetPartyService();
     const bool cInParty = cOnline && party.IsInParty();
     const uint32_t cLeaderId = cInParty ? party.GetLeaderPlayerId() : 0;
+
+    bool hasNearbyChannel;
+    {
+        std::lock_guard cLock(m_lock);
+        hasNearbyChannel = m_hasNearbyChannel;
+    }
+
     Vector<uint32_t> members, nearby;
     if (cInParty)
         for (uint32_t id : party.GetPartyMembers())
             if (id != cLocalId)
                 members.push_back(id);
-    if (cOnline)
+    // Only Nearby channels use the remote player list, for joins/leaves and SendTo checks.
+    if (cOnline && hasNearbyChannel)
         for (auto entity : world.view<FormIdComponent, PlayerComponent, RemoteComponent>())
         {
             const uint32_t id = world.get<PlayerComponent>(entity).Id;
@@ -170,22 +182,30 @@ void PluginService::Update() noexcept
         m_localPlayerId = cLocalId;
         m_inParty = cInParty;
         m_partyLeaderId = cLeaderId;
-        m_members = members;
-        m_nearby = nearby;
         for (Channel& channel : m_channels)
         {
+            // SendTo checks targets against m_members and m_nearby, so a channel without a
+            // membership callback keeps no list of its own.
+            if (!channel.OnPartyChanged)
+                continue;
+
             const auto& peers = channel.Scope == ChannelScope::Party ? members : nearby;
-            if (channel.OnPartyChanged)
-            {
-                for (uint32_t id : channel.Peers)
-                    if (!std::binary_search(peers.begin(), peers.end(), id))
-                        changes.push_back({channel.OnPartyChanged, id, false});
-                for (uint32_t id : peers)
-                    if (!std::binary_search(channel.Peers.begin(), channel.Peers.end(), id))
-                        changes.push_back({channel.OnPartyChanged, id, true});
-            }
+            if (channel.Peers == peers)
+                continue;
+
+            for (uint32_t id : channel.Peers)
+                if (!std::binary_search(peers.begin(), peers.end(), id))
+                    changes.push_back({channel.OnPartyChanged, id, false});
+            for (uint32_t id : peers)
+                if (!std::binary_search(channel.Peers.begin(), channel.Peers.end(), id))
+                    changes.push_back({channel.OnPartyChanged, id, true});
             channel.Peers = peers;
         }
+        if (m_members != members)
+            m_members = std::move(members);
+        // A Nearby channel registered after the scan above gets its list on the next update.
+        if (m_nearby != nearby)
+            m_nearby = std::move(nearby);
     }
     // Callbacks can register channels or send, so never invoke them while holding the lock.
     for (const Change& change : changes)
