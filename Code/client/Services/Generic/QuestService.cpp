@@ -525,17 +525,19 @@ void QuestService::OnQuestUpdate(const NotifyQuestUpdate& aUpdate) noexcept
         return;
     }
 
-    // A party member who is behind runs the story quests' early stages again (MQ Dragon Rising, The Way of the Voice when
+    // A party member who is behind runs the main quest's early stages again (Dragon Rising, The Way of the Voice when
     // they reach Riverwood). Applying them here brings back the objectives of a quest that's finished or further along.
-    // Radiant and misc quests can legitimately start over, so this only covers the story lines.
-    const bool cIsStoryQuest = pQuest->type != TESQuest::Type::None && pQuest->type != TESQuest::Type::Miscellaneous && pQuest->type != TESQuest::Type::SideQuest;
+    // Only the main quest line and run once quests are known not to repeat; guild, DLC, radiant and misc quests can
+    // legitimately start over, so they keep the plain checks below.
+    const bool cIsStoryQuest = pQuest->type == TESQuest::Type::MainQuest || (pQuest->flags & TESQuest::Flags::RunOnce);
     if (cIsStartOrStage && cIsStoryQuest)
     {
+        // Only stages this client actually reached count: a lower stage number it never reached can still be valid.
         const char* cpSkipReason = nullptr;
         if (pQuest->flags & TESQuest::Flags::Completed)
             cpSkipReason = "the quest is completed here";
-        else if (!pQuest->IsStopped() && (pQuest->IsStageReached(aUpdate.Stage) || pQuest->currentStage > aUpdate.Stage))
-            cpSkipReason = "the quest is further along here";
+        else if (!pQuest->IsStopped() && pQuest->IsStageReached(aUpdate.Stage))
+            cpSkipReason = "this stage was already reached here";
 
         if (cpSkipReason)
         {

@@ -1,6 +1,7 @@
 #pragma once
 #include <mutex>
 #include <chrono>
+#include <optional>
 #include "Structs/Inventory.h"
 #include "Structs/ActorData.h"
 
@@ -62,11 +63,14 @@ struct CharacterService
 
     bool RequestOwnership(uint32_t aFormId, uint32_t aServerId, entt::entity aEntity) const noexcept;
 
+    // Runtime form ids from before a save load or a new session no longer name the same actors.
+    void ClearAbsorbedDragonCleanups() noexcept { m_pendingDragonCleanups.clear(); }
+
     void OnActorAdded(const ActorAddedEvent& acEvent) noexcept;
     void OnActorRemoved(const ActorRemovedEvent& acEvent) noexcept;
     void OnUpdate(const UpdateEvent& acUpdateEvent) noexcept;
-    void OnConnected(const ConnectedEvent& acConnectedEvent) const noexcept;
-    void OnDisconnected(const DisconnectedEvent& acDisconnectedEvent) const noexcept;
+    void OnConnected(const ConnectedEvent& acConnectedEvent) noexcept;
+    void OnDisconnected(const DisconnectedEvent& acDisconnectedEvent) noexcept;
     void OnAssignCharacter(const AssignCharacterResponse& acMessage) noexcept;
     void OnCharacterSpawn(const CharacterSpawnRequest& acMessage) const noexcept;
     void OnReferencesMoveRequest(const ServerReferencesMoveRequest& acMessage) const noexcept;
@@ -117,6 +121,7 @@ private:
     void CancelServerAssignment(entt::entity aEntity, uint32_t aFormId) const noexcept;
     void DeleteRemoteEntityComponents(entt::entity aEntity) const noexcept;
     void DeclineOwnership(uint32_t aServerId, uint32_t aOwnershipEpoch) const noexcept;
+    void DropAdoptedCopy(uint32_t aServerId, std::optional<uint32_t> aCookie) const noexcept;
     void ReconcileActorData(entt::entity aEntity, Actor* apActor, uint32_t aOwnershipEpoch, const ActorData& acActorData, bool aApplyInventory, bool aIsLocalOwner) noexcept;
 
     Actor* CreateCharacterForEntity(entt::entity aEntity) const noexcept;
@@ -126,6 +131,7 @@ private:
     void RunStandingBodyRepairs() noexcept;
     void RunRemoteCorpseRagdolls() noexcept;
     void QueueAbsorbedDragonCleanup(Actor* apActor) noexcept;
+    static bool IsAbsorbedDragonToClean(Actor* apActor) noexcept;
     void RunAbsorbedDragonCleanups() noexcept;
 
     void RunLocalUpdates() const noexcept;
@@ -163,7 +169,14 @@ private:
     mutable Map<uint32_t, uint32_t> m_pendingLeveledConforms{};
 
     // Dead dragons whose soul was absorbed and that left the loaded area, waiting for their cell to detach
-    Vector<uint32_t> m_pendingDragonCleanups{};
+    struct PendingDragonCleanup
+    {
+        uint32_t FormId{};
+        // A runtime form id can be reused by another actor; the base must still match when the cleanup runs.
+        uint32_t BaseFormId{};
+        std::chrono::steady_clock::time_point QueuedAt{};
+    };
+    Vector<PendingDragonCleanup> m_pendingDragonCleanups{};
     std::chrono::steady_clock::time_point m_lastDragonCleanup{};
 
     entt::scoped_connection m_referenceAddedConnection;

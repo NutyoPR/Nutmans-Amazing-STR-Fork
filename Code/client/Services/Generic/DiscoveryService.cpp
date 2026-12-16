@@ -298,6 +298,8 @@ BSTEventResult DiscoveryService::OnEvent(const TESLoadGameEvent*, const EventDis
 {
     spdlog::info("Finished loading, triggering visit cell");
 
+    m_world.GetCharacterService().ClearAbsorbedDragonCleanups();
+
 #if (IS_MASTER)
     if (!IsDefaultModlist(ModManager::Get()->mods))
     {
