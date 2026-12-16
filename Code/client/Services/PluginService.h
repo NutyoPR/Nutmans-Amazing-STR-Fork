@@ -58,4 +58,6 @@ private:
     uint32_t m_localPlayerId{0};
     bool m_inParty{false};
     uint32_t m_partyLeaderId{0};
+    // Without a Nearby channel there is no reason to scan remote player entities every frame.
+    bool m_hasNearbyChannel{false};
 };

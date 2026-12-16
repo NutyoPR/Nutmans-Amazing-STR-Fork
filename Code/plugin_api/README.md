@@ -56,7 +56,9 @@ leadership change shows up after the next World update.
 ## Lifetime and resynchronization
 
 The registration callback reports audience joins/leaves. Nearby membership follows loaded remote player
-entities; party membership follows the current party. Snapshots refresh after the World update. Callbacks
+entities; party membership follows the current party. Snapshots refresh after the World update.
+A channel registered mid-session gets one join per peer already present on the next World update.
+Remote players are only scanned while at least one Nearby channel exists. Callbacks
 run in that update context, NOT guaranteed on Skyrim's main thread. Queue engine work through SKSE AddTask.
 Calls from plugin threads use locked snapshots. Do not retain message data beyond the callback.
 
