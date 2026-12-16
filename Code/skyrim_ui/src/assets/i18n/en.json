@@ -242,6 +242,7 @@
       },
       "TRADING_WITH": "Trading with {{name}}",
       "COUNTDOWN": "Finalizing in {{seconds}}s",
+      "COUNTDOWN_PENDING": "Finalizing…",
       "SELF_READY": "You are ready",
       "SELF_NOT_READY": "You are not ready",
       "PARTNER_READY": "{{name}} is ready",

@@ -12,28 +12,49 @@
 
 TiltedEvolution is a framework created to enable multiplayer in Bethesda games, currently supporting **Skyrim Special Edition**.
 
-## v1.8.7-17 playtest
-This build (tag `v1.8.7-17`, from the `API-playtest` branch) is a community playtest build of this fork. It is not an official Skyrim Together release. The first sections below are the changes compared to `v1.8.7-16`, including fixes that already shipped in -16 but were left out of its notes. The features and fixes from earlier playtests follow after them. Please report anything that misbehaves, ideally with two or more players and the client and server logs. The server and every client need the same full version: the server list now only offers *Join* on an exact match.
+## v1.8.7-18 playtest
+This build (tag `v1.8.7-18`, from the `API-playtest` branch) is a community playtest build of this fork. It is not an official Skyrim Together release. The first section below lists the changes compared to `v1.8.7-17`. The changes in -17 and the features and fixes from earlier playtests follow after it. Please report anything that misbehaves, ideally with two or more players and the client and server logs. The server and every client need the same full version: the server list only offers *Join* on an exact match.
 
-### PvP
+### Changes since v1.8.7-17
+#### NPCs, encounters and quests
+- **Duplicated world encounters**: when every player's game spawns the same random encounter (runtime NPCs such as bandits, dragons or the Black Book's wanderers), the server now hands later players the NPC it already has instead of creating another one. Players who leave and come back are matched to the same NPC again. `Gameplay:bAdoptMatchingRuntimeNpcs` (default `true`) turns this off.
+- A player who is behind in the main quest no longer brings back objectives of Dragon Rising or The Way of the Voice for players who are further along, for example near Riverwood. Only the main quest and run-once quests are guarded, and only for stages a player already reached, so repeatable guild and DLC quests start over as before.
+- The server log has `[SpawnDiag]` and `[QuestDiag]` lines for runtime NPC registrations, adoptions, dragon deaths and relayed quest stages, to help track down the remaining reports.
+
+#### Dragons
+- Absorbed dragons' bones are removed once their cell unloads, so dragon skeletons no longer follow players around. This does the same as the community script fix without replacing a script. Durnehviir is left alone.
+- A dead runtime dragon that its owner lets go of is removed on the server instead of being handed to the next player.
+
+#### Items and trading
+- A remote item drop whose reference the game created but could not find yet is looked up again for a few seconds, instead of staying missing. The game is never asked to create the same drop twice, and leftovers of removed drops are cleaned up (#66).
+- The trade countdown keeps its deadline when the same state arrives again, and shows *Finalizing…* at zero until the server completes or cancels the trade (#68).
+
+#### Server
+- Setting or clearing the server password while the server runs is reflected in the server list (#64).
+- A server list announcement that can't start its thread is skipped instead of stopping the server (#70).
+- Plugin API: remote players are only scanned while a plugin has a Nearby channel, and unchanged peer lists are not copied every frame (#69).
+
+### Changes in v1.8.7-17
+
+#### PvP
 - **Sneak detection between players**: with PvP on, another player's character now detects you the way an NPC does, by sight and by sound. Your sneak meter shows when another player has noticed you, and you can't stay hidden in plain view just with a high Sneak skill. Without PvP, other players still never reveal you.
 - **Sneak attacks**: the bonus follows the game's own detection, so an unseen attacker gets it and an attacker the victim sees doesn't. Hits that land before the game's next detection update are judged on line of sight and the view cone. A sneaking archer shooting from beyond detection range keeps the bonus.
 
-### Melee with Precision
+#### Melee with Precision
 - Precision melee hits on other players and on NPCs owned by another client land more reliably. Precision used to drop a contact when the weapon read as standing still inside the target's body.
 
-### Trading and inventories
+#### Trading and inventories
 - Crafted enchanted items no longer merge with other enchantments on the same base item when they move through shared containers and inventories (issue #72).
 - A trade can't be readied or opened when your live inventory couldn't be sent. The trade is cancelled cleanly instead of being checked against an old inventory (#60).
 - The trade countdown runs in the trade window instead of resending both inventories five times a second. At zero it waits for the server to complete or cancel the trade (#68).
 
-### Parties and server list
+#### Parties and server list
 - Party leaders can invite a player again after a refused invite, and invitations expire after 60 seconds (upstream #895, sfedev, issue #61).
 - The server browser compares full build versions such as `v1.8.7-17` for the mismatch filter, *Join* and ping order. Before, it only compared `v1.8.7` (#62).
 - `LiveServices:bAnnounceServer` is read in one place, so the server list entry, party leader time commands and the shared sleep threshold always agree, even after changing it while the server runs (#64).
 - Server list announcements no longer read live server state from a detached thread. Shutdown waits for an announcement still being sent, with bounded timeouts (#70).
 
-### Time and voice
+#### Time and voice
 - Setting the time to 23:59 no longer jumps to the next day, and every minute converts both ways exactly (#65).
 - A saved microphone that was unplugged when voice started is reopened when you open the voice menu after plugging it back in (#67).
 

@@ -63,7 +63,7 @@ struct GameServer final : Server
     const Info& GetInfo() const noexcept { return m_info; }
 
     bool IsRunning() const noexcept { return !m_requestStop; }
-    bool IsPasswordProtected() const noexcept { return m_isPasswordProtected; }
+    [[nodiscard]] bool IsPasswordProtected() const noexcept;
     [[nodiscard]] bool IsPublicServer() const noexcept;
     [[nodiscard]] bool AllowsAutoPartyJoin() const noexcept;
     [[nodiscard]] bool AllowsItemDrops() const noexcept;
@@ -107,7 +107,6 @@ private:
     std::chrono::high_resolution_clock::time_point m_lastFrameTime;
     std::function<void(UniquePtr<ClientMessage>&, ConnectionId_t)> m_messageHandlers[kClientOpcodeMax];
 
-    bool m_isPasswordProtected{};
 
     Info m_info{};
     UniquePtr<Resources::ResourceCollection> m_pResources;

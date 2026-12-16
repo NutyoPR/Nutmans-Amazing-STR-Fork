@@ -107,12 +107,21 @@ void ServerListService::Announce() noexcept
     announcement.Flags = (announcement.IsPublic ? kIsPublic : 0) | (announcement.HasPassword ? kHasPassword : 0);
 
     m_workerDone.store(false, std::memory_order_relaxed);
-    m_worker = std::thread(
-        [this, announcement = std::move(announcement)]()
-        {
-            m_lastStatus.store(PostAnnouncement(announcement), std::memory_order_relaxed);
-            m_workerDone.store(true, std::memory_order_release);
-        });
+    // std::thread throws std::system_error when it cannot start one; skip this announcement rather than terminate.
+    try
+    {
+        m_worker = std::thread(
+            [this, announcement = std::move(announcement)]()
+            {
+                m_lastStatus.store(PostAnnouncement(announcement), std::memory_order_relaxed);
+                m_workerDone.store(true, std::memory_order_release);
+            });
+    }
+    catch (const std::exception& acException)
+    {
+        m_workerDone.store(true, std::memory_order_relaxed);
+        spdlog::error("Could not start the server list announcement: {}", acException.what());
+    }
 }
 
 int ServerListService::PostAnnouncement(const Announcement& acAnnouncement) noexcept

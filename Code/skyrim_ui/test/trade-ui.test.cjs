@@ -17,7 +17,7 @@ vm.runInNewContext(ts.transpileModule(categorySource, {
   compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
 }).outputText, { exports: categoryExports });
 vm.runInNewContext(output, {
-  exports: exported,
+  exports: exported, performance,
   require(name) {
     if (name === '@angular/core') return { Injectable: () => value => value, Inject: () => () => {}, Optional: () => () => {} };
     if (name === 'rxjs') return require(name);
@@ -397,6 +397,26 @@ test('the countdown runs locally between server updates and holds at zero until 
   assert.equal(views.length, settled);
   fixture.client.tradeStateChange.next({ ...state(), countdownMs: 0 });
   assert.equal(views[views.length - 1].countdownMs, 0);
+  subscription.unsubscribe();
+  fixture.service.ngOnDestroy();
+});
+test('a repeated countdown snapshot keeps the original deadline and a new value resyncs it', () => {
+  const fixture = setup();
+  let clock = 1000;
+  fixture.service.now = () => clock;
+  let session;
+  const subscription = fixture.service.session$.subscribe(value => session = value);
+  const ready = { ...state(), selfReady: true, partnerReady: true, countdownMs: 4000, countdownTotalMs: 4000 };
+  fixture.client.tradeStateChange.next(ready);
+  assert.equal(session.countdownMs, 4000);
+  clock += 1500;
+  fixture.client.tradeStateChange.next({ ...ready });
+  assert.equal(session.countdownMs, 2500);
+  clock += 2500;
+  fixture.service.tickCountdown();
+  assert.equal(session.countdownMs, 1);
+  fixture.client.tradeStateChange.next({ ...ready, countdownMs: 3000 });
+  assert.equal(session.countdownMs, 3000);
   subscription.unsubscribe();
   fixture.service.ngOnDestroy();
 });
