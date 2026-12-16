@@ -14,6 +14,8 @@
 #include <Events/ScriptAnimationEvent.h>
 #include <BSAnimationGraphManager.h>
 
+#include <cstring>
+
 TP_THIS_FUNCTION(TRegisterPapyrusFunction, void, BSScript::IVirtualMachine, NativeFunction*);
 TP_THIS_FUNCTION(TBindEverythingToScript, void, BSScript::IVirtualMachine*);
 TP_THIS_FUNCTION(TSignaturesMatch, bool, BSScript::NativeFunction, BSScript::NativeFunction*);
@@ -136,11 +138,14 @@ static void RecordNativesOfReplacedVM(BSScript::IVirtualMachine* apVm) noexcept
     if (*pSlot == s_pGameBindNativeMethod || *pSlot == reinterpret_cast<void*>(&HookReplacedBindNativeMethod))
         return;
 
-    // Name the module the replacement comes from, for logs.
-    char moduleName[MAX_PATH] = "unknown module";
+    // Name the module the replacement comes from, for logs: the file name only, as the full path often holds the
+    // Windows user name and players share these logs.
+    char modulePath[MAX_PATH] = "unknown module";
     HMODULE module = nullptr;
     if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, static_cast<LPCSTR>(*pSlot), &module))
-        GetModuleFileNameA(module, moduleName, MAX_PATH);
+        GetModuleFileNameA(module, modulePath, MAX_PATH);
+    const char* pSeparator = strrchr(modulePath, '\\');
+    const char* moduleName = pSeparator ? pSeparator + 1 : modulePath;
 
     DWORD oldProtect = 0;
     if (!VirtualProtect(pSlot, sizeof(void*), PAGE_READWRITE, &oldProtect))
@@ -149,8 +154,10 @@ static void RecordNativesOfReplacedVM(BSScript::IVirtualMachine* apVm) noexcept
         return;
     }
 
+    // The original first, then the hook in one atomic store with a full barrier: Open Papyrus' worker threads may
+    // already call through this vtable, and must never reach the hook before it knows where to forward.
     RealReplacedBindNativeMethod = reinterpret_cast<TReplacedBindNativeMethod*>(*pSlot);
-    *pSlot = reinterpret_cast<void*>(&HookReplacedBindNativeMethod);
+    InterlockedExchangePointer(pSlot, reinterpret_cast<void*>(&HookReplacedBindNativeMethod));
     VirtualProtect(pSlot, sizeof(void*), oldProtect, &oldProtect);
 
     spdlog::info("Papyrus: the script VM comes from {}, recording natives through its BindNativeMethod", moduleName);
