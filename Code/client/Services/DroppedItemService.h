@@ -62,13 +62,37 @@ private:
         DroppedItemTransform TargetTransform{};
     };
 
+    enum class SpawnResult
+    {
+        Spawned,
+        // Worth retrying, e.g. the reference could not be created while the cell loads.
+        Transient,
+        // Retrying cannot help: the base form, cell or worldspace does not exist here.
+        Permanent,
+    };
+
+    // A remote drop whose copy could not be created yet. Keyed by server id and bounded.
+    struct PendingSpawn
+    {
+        DroppedItemData Data{};
+        // Resolved once, so a crafted potion is not recreated on every attempt.
+        uint32_t BaseFormId{};
+        uint32_t Attempts{};
+        double TimeUntilRetry{};
+    };
+
     void UpdateSimulatedItem(TrackedItem& aItem, double aDelta) noexcept;
     void UpdateFollowingItem(TrackedItem& aItem, double aDelta) noexcept;
     void SendMove(TrackedItem& aItem) noexcept;
     void SendPickUp(const TrackedItem& acItem) const noexcept;
     static void EnsureKeyframed(TrackedItem& aItem, TESObjectREFR* apReference) noexcept;
     void FinishFollowing(TrackedItem& aItem) noexcept;
-    TESObjectREFR* SpawnItem(const DroppedItemData& acData) const noexcept;
+    TESObjectREFR* SpawnItem(const DroppedItemData& acData, uint32_t& aBaseFormId, SpawnResult& aResult) const noexcept;
+    bool TrySpawn(const DroppedItemData& acData, uint32_t& aBaseFormId, SpawnResult& aResult) noexcept;
+    void QueueRetry(const DroppedItemData& acData, uint32_t aBaseFormId) noexcept;
+    void UpdatePendingSpawns(double aDelta) noexcept;
+    PendingSpawn* FindPendingSpawn(uint32_t aServerId) noexcept;
+    void ErasePendingSpawn(uint32_t aServerId) noexcept;
     TESObjectREFR* GetReference(const TrackedItem& acItem) const noexcept;
     void DeleteReference(const TrackedItem& acItem) const noexcept;
     TrackedItem* FindByFormId(uint32_t aFormId) noexcept;
@@ -79,6 +103,7 @@ private:
     TransportService& m_transport;
 
     Vector<TrackedItem> m_items{};
+    Vector<PendingSpawn> m_pendingSpawns{};
 
     entt::scoped_connection m_updateConnection;
     entt::scoped_connection m_disconnectedConnection;
