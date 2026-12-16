@@ -65,8 +65,9 @@ private:
     enum class SpawnResult
     {
         Spawned,
-        // Nothing was created (the engine gave no handle), e.g. while the cell loads. Creating again is safe.
-        NotCreated,
+        // The engine returned no handle. That does not prove nothing was placed (the engine can place a reference and
+        // still hand back 0 when no handle slot is free), so this is terminal: never create again for this item.
+        NoHandle,
         // The engine created a reference but its handle did not resolve yet. Never create another one for this item:
         // only try to resolve that handle again.
         Unresolved,
@@ -106,6 +107,7 @@ private:
     PendingSpawn* FindPendingSpawn(uint32_t aServerId) noexcept;
     void ErasePendingSpawn(uint32_t aServerId) noexcept;
     void DiscardPendingSpawn(uint32_t aServerId) noexcept;
+    void UpdateOrphanedHandles(double aDelta) noexcept;
     TESObjectREFR* GetReference(const TrackedItem& acItem) const noexcept;
     void DeleteReference(const TrackedItem& acItem) const noexcept;
     TrackedItem* FindByFormId(uint32_t aFormId) noexcept;
@@ -117,6 +119,19 @@ private:
 
     Vector<TrackedItem> m_items{};
     Vector<PendingSpawn> m_pendingSpawns{};
+
+    // Handles of references created for drops that are no longer wanted (removed, given up, disconnected) but did not
+    // resolve when they were dropped. Cleanup only: each is looked up again for a while and deleted if it resolves to
+    // a reference of the same base. Nothing is ever spawned from here.
+    struct OrphanedHandle
+    {
+        uint32_t Handle{};
+        uint32_t BaseFormId{};
+        uint32_t ServerId{};
+        uint32_t Attempts{};
+    };
+    Vector<OrphanedHandle> m_orphanedHandles{};
+    double m_timeUntilOrphanCheck{};
 
     entt::scoped_connection m_updateConnection;
     entt::scoped_connection m_disconnectedConnection;

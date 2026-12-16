@@ -42,6 +42,10 @@ constexpr double cSpawnRetryInterval = 1.0;
 // ...this many times, and at most this many are kept waiting at once.
 constexpr uint32_t cMaxSpawnAttempts = 10;
 constexpr size_t cMaxPendingSpawns = 64;
+// Unresolved handles of unwanted drops are looked up this many times, once per retry interval, and at most this many
+// are kept.
+constexpr uint32_t cMaxOrphanChecks = 30;
+constexpr size_t cMaxOrphanedHandles = 128;
 
 DroppedItemTransform GetTransform(const TESObjectREFR* apReference) noexcept
 {
@@ -69,6 +73,7 @@ DroppedItemService::DroppedItemService(World& aWorld, entt::dispatcher& aDispatc
 void DroppedItemService::OnUpdate(const UpdateEvent& acEvent) noexcept
 {
     UpdatePendingSpawns(acEvent.Delta);
+    UpdateOrphanedHandles(acEvent.Delta);
 
     for (auto& item : m_items)
     {
@@ -216,6 +221,13 @@ void DroppedItemService::OnNotifyDroppedItemsSpawn(const NotifyDroppedItemsSpawn
             continue;
         }
 
+        // A spawn that may need a retry slot only starts if one is free, so a created reference is never left untracked.
+        if (m_pendingSpawns.size() >= cMaxPendingSpawns)
+        {
+            spdlog::warn("{}: retry queue full, not spawning dropped item {:X}", __FUNCTION__, data.ServerId);
+            continue;
+        }
+
         SpawnState state{};
         SpawnResult result{};
         if (TESObjectREFR* pReference = SpawnItem(data, state, result))
@@ -224,10 +236,11 @@ void DroppedItemService::OnNotifyDroppedItemsSpawn(const NotifyDroppedItemsSpawn
             continue;
         }
 
-        if (result == SpawnResult::Permanent)
-            spdlog::warn("{}: cannot spawn dropped item {:X} ({:X}:{:X}), its form, cell or worldspace is missing", __FUNCTION__, data.ServerId, data.Item.BaseId.ModId, data.Item.BaseId.BaseId);
-        else
+        if (result == SpawnResult::Unresolved)
             QueueRetry(data, state);
+        else
+            spdlog::warn("{}: cannot spawn dropped item {:X} ({:X}:{:X}), {}", __FUNCTION__, data.ServerId, data.Item.BaseId.ModId, data.Item.BaseId.BaseId,
+                         result == SpawnResult::Permanent ? "its form, cell or worldspace is missing" : "the engine returned no handle");
     }
 }
 
@@ -254,12 +267,7 @@ void DroppedItemService::TrackSpawned(const DroppedItemData& acData, TESObjectRE
 
 void DroppedItemService::QueueRetry(const DroppedItemData& acData, const SpawnState& acState) noexcept
 {
-    if (m_pendingSpawns.size() >= cMaxPendingSpawns)
-    {
-        spdlog::warn("{}: retry queue full, dropping dropped item {:X}", __FUNCTION__, acData.ServerId);
-        return;
-    }
-
+    // The caller checked for a free slot before creating anything.
     PendingSpawn pending{};
     pending.Data = acData;
     pending.State = acState;
@@ -310,13 +318,13 @@ void DroppedItemService::UpdatePendingSpawns(double aDelta) noexcept
 
         pPending->State = state;
         ++pPending->Attempts;
-        if (result == SpawnResult::Permanent || pPending->Attempts >= cMaxSpawnAttempts)
+        if (result != SpawnResult::Unresolved || pPending->Attempts >= cMaxSpawnAttempts)
         {
             spdlog::warn("{}: giving up on dropped item {:X} ({:X}:{:X}) after {} attempts, {}", __FUNCTION__, serverId, data.Item.BaseId.ModId,
                          data.Item.BaseId.BaseId, pPending->Attempts,
                          result == SpawnResult::Permanent ? "its form, cell or worldspace is missing"
                          : result == SpawnResult::Unresolved ? "the created reference never resolved"
-                                                              : "the engine never created a reference");
+                                                              : "the engine returned no handle");
             DiscardPendingSpawn(serverId);
             continue;
         }
@@ -346,24 +354,71 @@ void DroppedItemService::ErasePendingSpawn(uint32_t aServerId) noexcept
 }
 
 // Drops a pending spawn that will not be tracked. A reference the engine already created for it must not stay in the
-// world untracked, so delete it if its handle resolves now.
+// world untracked: delete it if its handle resolves now, or keep looking it up for a while if it does not.
 void DroppedItemService::DiscardPendingSpawn(uint32_t aServerId) noexcept
 {
     const PendingSpawn* pPending = FindPendingSpawn(aServerId);
     if (!pPending)
         return;
 
-    if (pPending->State.RefHandle)
+    if (const uint32_t cHandle = pPending->State.RefHandle)
     {
-        if (TESObjectREFR* pReference = TESObjectREFR::GetByHandle(pPending->State.RefHandle))
+        if (TESObjectREFR* pReference = TESObjectREFR::GetByHandle(cHandle))
         {
-            spdlog::info("{}: deleting the created reference {:X} of dropped item {:X}", __FUNCTION__, pReference->formID, aServerId);
-            pReference->Disable();
-            pReference->Delete();
+            if (pReference->baseForm && pReference->baseForm->formID == pPending->State.BaseFormId)
+            {
+                spdlog::info("{}: deleting the created reference {:X} of dropped item {:X}", __FUNCTION__, pReference->formID, aServerId);
+                pReference->Disable();
+                pReference->Delete();
+            }
+        }
+        else
+        {
+            if (m_orphanedHandles.size() >= cMaxOrphanedHandles)
+            {
+                spdlog::warn("{}: too many unresolved references, no longer watching handle {:X} of dropped item {:X}", __FUNCTION__,
+                             m_orphanedHandles.front().Handle, m_orphanedHandles.front().ServerId);
+                m_orphanedHandles.erase(m_orphanedHandles.begin());
+            }
+
+            spdlog::info("{}: watching unresolved handle {:X} of discarded dropped item {:X} for cleanup", __FUNCTION__, cHandle, aServerId);
+            m_orphanedHandles.push_back({cHandle, pPending->State.BaseFormId, aServerId, 0});
         }
     }
 
     ErasePendingSpawn(aServerId);
+}
+
+void DroppedItemService::UpdateOrphanedHandles(double aDelta) noexcept
+{
+    if (m_orphanedHandles.empty())
+        return;
+
+    m_timeUntilOrphanCheck -= aDelta;
+    if (m_timeUntilOrphanCheck > 0.0)
+        return;
+    m_timeUntilOrphanCheck = cSpawnRetryInterval;
+
+    std::erase_if(m_orphanedHandles, [](OrphanedHandle& aOrphan)
+    {
+        if (TESObjectREFR* pReference = TESObjectREFR::GetByHandle(aOrphan.Handle))
+        {
+            // The handle's generation guards against reuse; the base check makes sure it is the reference we created.
+            if (pReference->baseForm && pReference->baseForm->formID == aOrphan.BaseFormId)
+            {
+                spdlog::info("UpdateOrphanedHandles: deleting late reference {:X} of discarded dropped item {:X}", pReference->formID, aOrphan.ServerId);
+                pReference->Disable();
+                pReference->Delete();
+            }
+            return true;
+        }
+
+        if (++aOrphan.Attempts < cMaxOrphanChecks)
+            return false;
+
+        spdlog::warn("UpdateOrphanedHandles: handle {:X} of discarded dropped item {:X} never resolved, giving up", aOrphan.Handle, aOrphan.ServerId);
+        return true;
+    });
 }
 
 void DroppedItemService::OnNotifyDroppedItemMove(const NotifyDroppedItemMove& acMessage) noexcept
@@ -600,8 +655,8 @@ TESObjectREFR* DroppedItemService::SpawnItem(const DroppedItemData& acData, Spaw
     const uint32_t cHandle = ModManager::Get()->SpawnReferenceHandle(pBaseForm, position, rotation, pCell, pWorldSpace);
     if (!cHandle)
     {
-        spdlog::debug("{}: the engine created no reference for dropped item {:X}", __FUNCTION__, acData.ServerId);
-        aResult = SpawnResult::NotCreated;
+        spdlog::warn("{}: the engine returned no handle for dropped item {:X}; not creating it again", __FUNCTION__, acData.ServerId);
+        aResult = SpawnResult::NoHandle;
         return nullptr;
     }
 
