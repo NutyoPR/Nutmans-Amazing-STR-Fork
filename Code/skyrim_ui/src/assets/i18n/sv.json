@@ -221,6 +221,7 @@
       },
       "TRADING_WITH": "Byter med {{name}}",
       "COUNTDOWN": "Slutförs om {{seconds}}s",
+      "COUNTDOWN_PENDING": "Slutförs…",
       "SELF_READY": "Du är redo",
       "SELF_NOT_READY": "Du är inte redo",
       "PARTNER_READY": "{{name}} är redo",

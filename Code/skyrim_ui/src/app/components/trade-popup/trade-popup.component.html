@@ -193,7 +193,10 @@
           </div>
     </section>
     <div class="countdown" *ngIf="session.countdownMs > 0" role="status">
-      {{ 'COMPONENT.TRADE_MENU.COUNTDOWN' | transloco : { seconds: formatCountdown(session.countdownMs) } }}
+      <ng-container *ngIf="session.countdownMs > 1; else countdownPending">
+        {{ 'COMPONENT.TRADE_MENU.COUNTDOWN' | transloco : { seconds: formatCountdown(session.countdownMs) } }}
+      </ng-container>
+      <ng-template #countdownPending>{{ 'COMPONENT.TRADE_MENU.COUNTDOWN_PENDING' | transloco }}</ng-template>
       <div class="bar"><div class="fill" [style.width.%]="session.countdownProgress * 100"></div></div>
     </div>
   </ng-container>

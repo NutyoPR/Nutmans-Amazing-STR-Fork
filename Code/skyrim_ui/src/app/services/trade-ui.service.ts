@@ -94,6 +94,9 @@ export class TradeUiService implements OnDestroy {
   // The server sends the countdown when it starts or changes, the bar runs locally in between.
   private countdownTimer?: Subscription;
   private countdownDeadline = 0;
+  private countdownKey?: string;
+  /** Monotonic, so a system clock change can't move the countdown. Replaceable in tests. */
+  public now: () => number = () => performance.now();
   private previousView: View | null = null;
   private readonly incoming = new Set<number>();
   // Last name seen per player id this session, so a partner who left or was
@@ -249,22 +252,27 @@ export class TradeUiService implements OnDestroy {
       this.previousView = this.uiRepository.getView();
       this.uiRepository.openView(View.TRADE);
     }
-    this.sessionSubject.next(this.toView(this.state));
+    this.sessionSubject.next(this.toView(this.state, this.currentCountdownMs(this.state)));
   }
 
   private syncCountdown(state?: TradeStatePayload): void {
+    // A repeated snapshot of the same countdown (for example an inventory sync) keeps the original deadline;
+    // a new remaining value from the server resyncs it.
+    const key = state && state.countdownMs > 0 ? `${state.partnerId}:${state.countdownMs}:${state.countdownTotalMs}` : undefined;
+    if (key !== undefined && key === this.countdownKey) return;
     this.countdownTimer?.unsubscribe();
     this.countdownTimer = undefined;
     this.countdownDeadline = 0;
+    this.countdownKey = key;
     if (!state || !(state.countdownMs > 0)) return;
-    this.countdownDeadline = Date.now() + state.countdownMs;
+    this.countdownDeadline = this.now() + state.countdownMs;
     this.countdownTimer = interval(100).subscribe(() => this.tickCountdown());
   }
 
   // At zero the countdown stays on screen until the server completes or cancels the trade.
   private currentCountdownMs(state: TradeStatePayload): number {
     if (!this.countdownDeadline) return state.countdownMs;
-    return Math.max(1, this.countdownDeadline - Date.now());
+    return Math.max(1, Math.round(this.countdownDeadline - this.now()));
   }
 
   private tickCountdown(): void {
