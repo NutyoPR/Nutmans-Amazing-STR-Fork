@@ -335,6 +335,16 @@ void CharacterService::OnOwnershipTransferRequest(const PacketEvent<RequestOwner
         movementComponent.Position = message.Position;
     }
 
+    // A dead dragon placed at runtime has nothing left to sync once its owner lets it go. Handed on, it lives on in the next
+    // owner's game, out of reach of the owner's dragon script that would clean up its bones: dead dragons turning up where
+    // none died, and following players around.
+    if (message.Reason == OwnershipReleaseReason::Relinquish && characterComponent.IsDragon() && characterComponent.IsDead() && !m_world.all_of<FormIdComponent>(cEntity))
+    {
+        spdlog::info("[SpawnDiag] Removing {} after '{}' released it", DescribeForSpawnDiag(m_world, cEntity, characterComponent), GetPlayerName(acMessage.pPlayer));
+        m_world.GetDispatcher().trigger(CharacterRemoveEvent(message.ServerId));
+        return;
+    }
+
     if (IsTrackedForSpawnDiag(m_world, cEntity, characterComponent))
     {
         spdlog::info("[SpawnDiag] {} {} by '{}'", DescribeForSpawnDiag(m_world, cEntity, characterComponent),
