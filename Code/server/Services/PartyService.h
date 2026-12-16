@@ -26,6 +26,8 @@ struct PartyService
         GameId CachedWeather{};
         // Stages each quest reached since it started, as relayed to the party
         Map<GameId, TiltedPhoques::Set<uint16_t>> QuestStages{};
+        // [QuestDiag] Quests the party saw stopped this session, with the id of the player who stopped them
+        Map<GameId, uint32_t> StoppedQuests{};
     };
 
     PartyService(World& aWorld, entt::dispatcher& aDispatcher) noexcept;

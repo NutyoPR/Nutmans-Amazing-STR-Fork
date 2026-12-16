@@ -547,6 +547,14 @@ void QuestService::OnQuestUpdate(const NotifyQuestUpdate& aUpdate) noexcept
                      aUpdate.ClientQuestType, formId, pQuest->fullName.value.AsAscii());
     }
 
+    // [QuestDiag] A relayed stage runs its script here too, so one for a quest that's finished here can replay old content.
+    if (cIsStartOrStage && ((pQuest->flags & TESQuest::Flags::Completed) || pQuest->IsStopped()))
+    {
+        spdlog::warn("[QuestDiag] Remote quest {:X} ({}) {} stage {} here although it is {} here, current stage {}", formId, pQuest->fullName.value.AsAscii(),
+                     aUpdate.Status == NotifyQuestUpdate::Started ? "starts at" : "sets", aUpdate.Stage,
+                     (pQuest->flags & TESQuest::Flags::Completed) ? "completed" : "stopped", pQuest->currentStage);
+    }
+
     // The quest events fire synchronously while the stage is set, don't send them back
     ScopedQuestOverride _;
 
