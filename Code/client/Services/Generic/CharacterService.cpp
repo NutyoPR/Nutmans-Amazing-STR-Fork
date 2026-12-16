@@ -568,6 +568,32 @@ void CharacterService::OnAssignCharacter(const AssignCharacterResponse& acMessag
     {
         spdlog::info("Received remote actor, form id: {:X}, isweapondrawn: {}", pActor->formID, acMessage.IsWeaponDrawn);
 
+        // The server can answer a runtime NPC our own game created (a world encounter every player's game spawned) with the
+        // matching NPC it already has. If we show that one as a spawned copy, our own actor takes its place.
+        if (pActor->IsTemporary())
+        {
+            auto remoteView = m_world.view<RemoteComponent>();
+            Vector<entt::entity> copies;
+            for (const auto entity : remoteView)
+            {
+                if (entity != cEntity && remoteView.get<RemoteComponent>(entity).Id == acMessage.ServerId)
+                    copies.push_back(entity);
+            }
+
+            for (const auto copy : copies)
+            {
+                const uint32_t cCopyFormId = m_world.get<RemoteComponent>(copy).CachedRefId;
+                spdlog::info("[SpawnDiag] Replacing spawned copy {:X} of server actor {:X} with our own actor {:X}", cCopyFormId, acMessage.ServerId, pActor->formID);
+
+                DeleteRemoteEntityComponents(copy);
+                if (cCopyFormId != pActor->formID)
+                    DeleteTempActor(cCopyFormId);
+
+                if (m_world.orphan(copy))
+                    m_world.destroy(copy);
+            }
+        }
+
         m_world.emplace_or_replace<RemoteComponent>(cEntity, acMessage.ServerId, formIdComponent->Id, acMessage.OwnershipEpoch);
 
         pActor->GetExtension()->SetRemote(true);
@@ -1967,6 +1993,13 @@ void CharacterService::CancelServerAssignment(const entt::entity aEntity, const 
 
                 request.Position = pActor->position;
             }
+        }
+
+        if (const Actor* pActor = Cast<Actor>(TESForm::GetById(aFormId)); pActor && pActor->IsTemporary())
+        {
+            // [SpawnDiag] The server hands the NPC to another player, who keeps it alive even if our game deleted it.
+            spdlog::info("[SpawnDiag] Releasing local runtime actor {:X}, server id {:X} (deleted: {}, disabled: {}, dead: {})", aFormId, localComponent.Id,
+                         pActor->IsDeleted(), pActor->IsDisabled(), pActor->IsDead());
         }
 
         spdlog::info(

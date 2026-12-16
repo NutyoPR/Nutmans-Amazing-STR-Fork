@@ -119,6 +119,11 @@ void ActorValueService::OnDeathStateChange(const PacketEvent<RequestDeathStateCh
         return;
 
     auto& characterComponent = characterView.get<CharacterComponent>(*it);
+    // [SpawnDiag] Dragons reported coming back dead, dying twice or dead where none died.
+    if (characterComponent.IsDragon() && characterComponent.IsDead() != message.IsDead)
+        spdlog::info("[SpawnDiag] dragon entity {:X} (base {:X}:{:X}) {} by '{}'", message.Id, characterComponent.BaseId.Id.ModId, characterComponent.BaseId.Id.BaseId,
+                     message.IsDead ? "died" : "came back to life", acMessage.pPlayer->GetUsername().c_str());
+
     characterComponent.SetDead(message.IsDead);
     spdlog::debug("Updating death state {:x}:{}", message.Id, message.IsDead);
 

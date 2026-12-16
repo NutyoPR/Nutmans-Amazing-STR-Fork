@@ -25,4 +25,6 @@ struct OwnerComponent
     Player* pOwner;
     uint32_t OwnershipEpoch;
     Vector<const Player*> InvalidOwners{};
+    // Players whose own copy of this runtime NPC was matched to it, see CharacterService::AdoptMatchingRuntimeNpc.
+    Vector<uint32_t> AdoptedByPlayerIds{};
 };
