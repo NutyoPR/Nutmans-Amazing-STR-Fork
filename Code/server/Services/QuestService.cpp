@@ -110,5 +110,22 @@ void QuestService::OnQuestChanges(const PacketEvent<RequestQuestUpdate>& acMessa
         pParty->QuestStages.erase(message.Id);
     }
 
+    // [QuestDiag] A stage relayed to the party runs that stage's script in every member's game, which can start long
+    // finished quest content (a DLC scene, a teleport) for a member who is somewhere else entirely.
+    const char* cpStatus = message.Status == RequestQuestUpdate::Started ? "started" : message.Status == RequestQuestUpdate::Stopped ? "stopped" : "stage";
+    if (message.Status == RequestQuestUpdate::Stopped)
+    {
+        pParty->StoppedQuests[message.Id] = pPlayer->GetId();
+    }
+    else if (const auto stoppedIt = pParty->StoppedQuests.find(message.Id); stoppedIt != pParty->StoppedQuests.end())
+    {
+        spdlog::warn("[QuestDiag] quest {:X} {} at stage {} by '{}' after player {:X} stopped it this session, relayed to the party", message.Id.LogFormat(),
+                     cpStatus, message.Stage, pPlayer->GetUsername().c_str(), stoppedIt->second);
+        pParty->StoppedQuests.erase(stoppedIt);
+    }
+
+    spdlog::info("[QuestDiag] quest {:X} {} {} by '{}' (type {}), relayed to the party", message.Id.LogFormat(), cpStatus, message.Stage,
+                 pPlayer->GetUsername().c_str(), message.ClientQuestType);
+
     GameServer::Get()->SendToParty(notify, partyComponent, acMessage.GetSender());
 }
