@@ -92,6 +92,13 @@ void DroppedItemService::OnDisconnected(const DisconnectedEvent&) noexcept
     }
 
     m_items.clear();
+
+    // References created for pending drops belong to the session as well.
+    Vector<uint32_t> pendingIds{};
+    for (const auto& pending : m_pendingSpawns)
+        pendingIds.push_back(pending.Data.ServerId);
+    for (const uint32_t serverId : pendingIds)
+        DiscardPendingSpawn(serverId);
     m_pendingSpawns.clear();
 }
 
@@ -198,36 +205,39 @@ void DroppedItemService::OnNotifyDroppedItemsSpawn(const NotifyDroppedItemsSpawn
     {
         if (FindByServerId(data.ServerId))
         {
-            ErasePendingSpawn(data.ServerId);
+            DiscardPendingSpawn(data.ServerId);
             continue;
         }
 
-        uint32_t baseFormId = 0;
-        if (const PendingSpawn* pPending = FindPendingSpawn(data.ServerId))
-            baseFormId = pPending->BaseFormId;
-
-        SpawnResult result{};
-        if (TrySpawn(data, baseFormId, result))
+        // Already waiting for a retry: keep the latest payload and let the scheduled retry count the attempt.
+        if (PendingSpawn* pPending = FindPendingSpawn(data.ServerId))
+        {
+            pPending->Data = data;
             continue;
+        }
 
-        if (result == SpawnResult::Transient)
-            QueueRetry(data, baseFormId);
-        else
+        SpawnState state{};
+        SpawnResult result{};
+        if (TESObjectREFR* pReference = SpawnItem(data, state, result))
+        {
+            TrackSpawned(data, pReference);
+            continue;
+        }
+
+        if (result == SpawnResult::Permanent)
             spdlog::warn("{}: cannot spawn dropped item {:X} ({:X}:{:X}), its form, cell or worldspace is missing", __FUNCTION__, data.ServerId, data.Item.BaseId.ModId, data.Item.BaseId.BaseId);
+        else
+            QueueRetry(data, state);
     }
 }
 
-bool DroppedItemService::TrySpawn(const DroppedItemData& acData, uint32_t& aBaseFormId, SpawnResult& aResult) noexcept
+void DroppedItemService::TrackSpawned(const DroppedItemData& acData, TESObjectREFR* apReference) noexcept
 {
-    TESObjectREFR* pReference = SpawnItem(acData, aBaseFormId, aResult);
-    if (!pReference)
-        return false;
-
     ErasePendingSpawn(acData.ServerId);
 
     TrackedItem item{};
-    item.FormId = pReference->formID;
-    item.BaseFormId = pReference->baseForm->formID;
+    item.FormId = apReference->formID;
+    item.BaseFormId = apReference->baseForm->formID;
     item.ServerId = acData.ServerId;
 #if !IS_MASTER
     spdlog::debug("Spawned drop {:X}, ref {:X}, base {:X}, count {}", item.ServerId, item.FormId, item.BaseFormId, acData.Item.Count);
@@ -237,34 +247,22 @@ bool DroppedItemService::TrySpawn(const DroppedItemData& acData, uint32_t& aBase
 
     // Physics stays with the simulating client while the item moves.
     if (!item.IsAtRest)
-        EnsureKeyframed(item, pReference);
+        EnsureKeyframed(item, apReference);
 
     m_items.push_back(item);
-    return true;
 }
 
-void DroppedItemService::QueueRetry(const DroppedItemData& acData, uint32_t aBaseFormId) noexcept
+void DroppedItemService::QueueRetry(const DroppedItemData& acData, const SpawnState& acState) noexcept
 {
-    if (PendingSpawn* pPending = FindPendingSpawn(acData.ServerId))
-    {
-        // A fresh spawn notification carries the latest state; keep the attempt count.
-        pPending->Data = acData;
-        pPending->BaseFormId = aBaseFormId;
-        return;
-    }
-
     if (m_pendingSpawns.size() >= cMaxPendingSpawns)
     {
         spdlog::warn("{}: retry queue full, dropping dropped item {:X}", __FUNCTION__, acData.ServerId);
         return;
     }
 
-#if !IS_MASTER
-    spdlog::debug("Spawn of drop {:X} failed, retrying", acData.ServerId);
-#endif
     PendingSpawn pending{};
     pending.Data = acData;
-    pending.BaseFormId = aBaseFormId;
+    pending.State = acState;
     pending.Attempts = 1;
     pending.TimeUntilRetry = cSpawnRetryInterval;
     m_pendingSpawns.push_back(std::move(pending));
@@ -292,18 +290,17 @@ void DroppedItemService::UpdatePendingSpawns(double aDelta) noexcept
 
         if (FindByServerId(serverId))
         {
-            ErasePendingSpawn(serverId);
+            DiscardPendingSpawn(serverId);
             continue;
         }
 
         const DroppedItemData data = pPending->Data;
-        uint32_t baseFormId = pPending->BaseFormId;
+        SpawnState state = pPending->State;
         SpawnResult result{};
-        if (TrySpawn(data, baseFormId, result))
+        if (TESObjectREFR* pReference = SpawnItem(data, state, result))
         {
-#if !IS_MASTER
-            spdlog::debug("Spawned drop {:X} on retry", serverId);
-#endif
+            spdlog::info("{}: spawned dropped item {:X} on attempt {}", __FUNCTION__, serverId, pPending->Attempts + 1);
+            TrackSpawned(data, pReference);
             continue;
         }
 
@@ -311,13 +308,16 @@ void DroppedItemService::UpdatePendingSpawns(double aDelta) noexcept
         if (!pPending)
             continue;
 
-        pPending->BaseFormId = baseFormId;
+        pPending->State = state;
         ++pPending->Attempts;
         if (result == SpawnResult::Permanent || pPending->Attempts >= cMaxSpawnAttempts)
         {
-            spdlog::warn("{}: giving up on dropped item {:X} ({:X}:{:X}) after {} attempts", __FUNCTION__, serverId,
-                data.Item.BaseId.ModId, data.Item.BaseId.BaseId, pPending->Attempts);
-            ErasePendingSpawn(serverId);
+            spdlog::warn("{}: giving up on dropped item {:X} ({:X}:{:X}) after {} attempts, {}", __FUNCTION__, serverId, data.Item.BaseId.ModId,
+                         data.Item.BaseId.BaseId, pPending->Attempts,
+                         result == SpawnResult::Permanent ? "its form, cell or worldspace is missing"
+                         : result == SpawnResult::Unresolved ? "the created reference never resolved"
+                                                              : "the engine never created a reference");
+            DiscardPendingSpawn(serverId);
             continue;
         }
 
@@ -343,6 +343,27 @@ void DroppedItemService::ErasePendingSpawn(uint32_t aServerId) noexcept
     if (it != m_pendingSpawns.end() - 1)
         *it = std::move(m_pendingSpawns.back());
     m_pendingSpawns.pop_back();
+}
+
+// Drops a pending spawn that will not be tracked. A reference the engine already created for it must not stay in the
+// world untracked, so delete it if its handle resolves now.
+void DroppedItemService::DiscardPendingSpawn(uint32_t aServerId) noexcept
+{
+    const PendingSpawn* pPending = FindPendingSpawn(aServerId);
+    if (!pPending)
+        return;
+
+    if (pPending->State.RefHandle)
+    {
+        if (TESObjectREFR* pReference = TESObjectREFR::GetByHandle(pPending->State.RefHandle))
+        {
+            spdlog::info("{}: deleting the created reference {:X} of dropped item {:X}", __FUNCTION__, pReference->formID, aServerId);
+            pReference->Disable();
+            pReference->Delete();
+        }
+    }
+
+    ErasePendingSpawn(aServerId);
 }
 
 void DroppedItemService::OnNotifyDroppedItemMove(const NotifyDroppedItemMove& acMessage) noexcept
@@ -401,7 +422,7 @@ void DroppedItemService::OnNotifyDroppedItemsRemove(const NotifyDroppedItemsRemo
     for (const uint32_t serverId : acMessage.ServerIds)
     {
         // A removed item must never reappear from a late retry.
-        ErasePendingSpawn(serverId);
+        DiscardPendingSpawn(serverId);
 
         TrackedItem* pItem = FindByServerId(serverId);
 #if !IS_MASTER
@@ -524,8 +545,30 @@ void DroppedItemService::FinishFollowing(TrackedItem& aItem) noexcept
     aItem.IsKeyframed = false;
 }
 
-TESObjectREFR* DroppedItemService::SpawnItem(const DroppedItemData& acData, uint32_t& aBaseFormId, SpawnResult& aResult) const noexcept
+TESObjectREFR* DroppedItemService::SpawnItem(const DroppedItemData& acData, SpawnState& aState, SpawnResult& aResult) const noexcept
 {
+    NiPoint3 position(acData.Transform.Position);
+    NiPoint3 rotation(acData.Transform.Rotation);
+
+    // An earlier attempt created a reference: only resolve it again, never create a second one.
+    if (aState.RefHandle)
+    {
+        TESObjectREFR* pReference = TESObjectREFR::GetByHandle(aState.RefHandle);
+        if (!pReference)
+        {
+            spdlog::debug("{}: created reference of dropped item {:X} still does not resolve", __FUNCTION__, acData.ServerId);
+            aResult = SpawnResult::Unresolved;
+            return nullptr;
+        }
+
+        // Created for an older payload; move it to the latest transform.
+        pReference->SetLocation(position);
+        pReference->SetRotation(rotation.x, rotation.y, rotation.z);
+        pReference->SetItemData(acData.Item);
+        aResult = SpawnResult::Spawned;
+        return pReference;
+    }
+
     auto& modSystem = m_world.GetModSystem();
     aResult = SpawnResult::Permanent;
 
@@ -542,8 +585,8 @@ TESObjectREFR* DroppedItemService::SpawnItem(const DroppedItemData& acData, uint
         return nullptr;
 
     TESBoundObject* pBaseForm = nullptr;
-    if (aBaseFormId)
-        pBaseForm = Cast<TESBoundObject>(TESForm::GetById(aBaseFormId));
+    if (aState.BaseFormId)
+        pBaseForm = Cast<TESBoundObject>(TESForm::GetById(aState.BaseFormId));
     // A player-crafted potion or poison only has a temporary form id, so recreate it from the dropper's recipe.
     if (!pBaseForm && !acData.Item.Potion.Effects.empty())
         pBaseForm = AlchemyItem::Create(acData.Item.Potion);
@@ -552,15 +595,22 @@ TESObjectREFR* DroppedItemService::SpawnItem(const DroppedItemData& acData, uint
     if (!pBaseForm)
         return nullptr;
 
-    aBaseFormId = pBaseForm->formID;
+    aState.BaseFormId = pBaseForm->formID;
 
-    NiPoint3 position(acData.Transform.Position);
-    NiPoint3 rotation(acData.Transform.Rotation);
+    const uint32_t cHandle = ModManager::Get()->SpawnReferenceHandle(pBaseForm, position, rotation, pCell, pWorldSpace);
+    if (!cHandle)
+    {
+        spdlog::debug("{}: the engine created no reference for dropped item {:X}", __FUNCTION__, acData.ServerId);
+        aResult = SpawnResult::NotCreated;
+        return nullptr;
+    }
 
-    TESObjectREFR* pReference = ModManager::Get()->SpawnReference(pBaseForm, position, rotation, pCell, pWorldSpace);
+    TESObjectREFR* pReference = TESObjectREFR::GetByHandle(cHandle);
     if (!pReference)
     {
-        aResult = SpawnResult::Transient;
+        spdlog::debug("{}: the reference created for dropped item {:X} did not resolve (handle {:X})", __FUNCTION__, acData.ServerId, cHandle);
+        aState.RefHandle = cHandle;
+        aResult = SpawnResult::Unresolved;
         return nullptr;
     }
 

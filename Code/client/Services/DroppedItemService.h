@@ -65,18 +65,30 @@ private:
     enum class SpawnResult
     {
         Spawned,
-        // Worth retrying, e.g. the reference could not be created while the cell loads.
-        Transient,
+        // Nothing was created (the engine gave no handle), e.g. while the cell loads. Creating again is safe.
+        NotCreated,
+        // The engine created a reference but its handle did not resolve yet. Never create another one for this item:
+        // only try to resolve that handle again.
+        Unresolved,
         // Retrying cannot help: the base form, cell or worldspace does not exist here.
         Permanent,
     };
 
-    // A remote drop whose copy could not be created yet. Keyed by server id and bounded.
-    struct PendingSpawn
+    // What earlier attempts for one remote drop produced, kept across retries.
+    struct SpawnState
     {
-        DroppedItemData Data{};
         // Resolved once, so a crafted potion is not recreated on every attempt.
         uint32_t BaseFormId{};
+        // Handle of a reference the engine already created for this drop; 0 if none.
+        uint32_t RefHandle{};
+    };
+
+    // A remote drop whose copy is not in the world yet. Keyed by server id and bounded.
+    struct PendingSpawn
+    {
+        // Latest payload: a repeated spawn notification or a move replaces it.
+        DroppedItemData Data{};
+        SpawnState State{};
         uint32_t Attempts{};
         double TimeUntilRetry{};
     };
@@ -87,12 +99,13 @@ private:
     void SendPickUp(const TrackedItem& acItem) const noexcept;
     static void EnsureKeyframed(TrackedItem& aItem, TESObjectREFR* apReference) noexcept;
     void FinishFollowing(TrackedItem& aItem) noexcept;
-    TESObjectREFR* SpawnItem(const DroppedItemData& acData, uint32_t& aBaseFormId, SpawnResult& aResult) const noexcept;
-    bool TrySpawn(const DroppedItemData& acData, uint32_t& aBaseFormId, SpawnResult& aResult) noexcept;
-    void QueueRetry(const DroppedItemData& acData, uint32_t aBaseFormId) noexcept;
+    TESObjectREFR* SpawnItem(const DroppedItemData& acData, SpawnState& aState, SpawnResult& aResult) const noexcept;
+    void TrackSpawned(const DroppedItemData& acData, TESObjectREFR* apReference) noexcept;
+    void QueueRetry(const DroppedItemData& acData, const SpawnState& acState) noexcept;
     void UpdatePendingSpawns(double aDelta) noexcept;
     PendingSpawn* FindPendingSpawn(uint32_t aServerId) noexcept;
     void ErasePendingSpawn(uint32_t aServerId) noexcept;
+    void DiscardPendingSpawn(uint32_t aServerId) noexcept;
     TESObjectREFR* GetReference(const TrackedItem& acItem) const noexcept;
     void DeleteReference(const TrackedItem& acItem) const noexcept;
     TrackedItem* FindByFormId(uint32_t aFormId) noexcept;
