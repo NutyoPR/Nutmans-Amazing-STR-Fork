@@ -8,12 +8,17 @@ struct UpdateEvent;
 struct DisconnectedEvent;
 struct PartyLeftEvent;
 struct NotifyDialogueState;
+struct Actor;
 
 /**
  * @brief Shares who the party leader is talking to, so the leader can drive dialogue and the story.
  *
  * The leader's client watches its own conversation and reports the NPC (by server id) through
  * DialogueStateRequest. Members keep the last report and map it back to their local NPC.
+ *
+ * Policies on top of that state decide whether a conversation may start on this client. Each one is a small check in
+ * CheckConversationStart with its own ConversationVerdict, so a fuller dialogue system can add or change them without
+ * touching the hooks.
  *
  * The state is read from engine hooks, which may run off the main thread, so what they read is kept in atomics.
  * Everything else runs on the main thread.
@@ -24,6 +29,18 @@ struct DialogueService
     ~DialogueService() noexcept = default;
 
     TP_NOCOPYMOVE(DialogueService);
+
+    enum class ConversationVerdict : uint8_t
+    {
+        kAllow,
+        // The leader is in a conversation with this NPC.
+        kLeaderIsTalking,
+    };
+
+    // Asked by the SetDialogueWithPlayer hook before a conversation with the local player starts. Safe from any thread.
+    [[nodiscard]] ConversationVerdict CheckConversationStart(const Actor* apSpeaker, bool aForceGreet) const noexcept;
+    // Told by the same hook after it refused one. Safe from any thread.
+    void OnConversationRefused(const Actor* apSpeaker, ConversationVerdict aVerdict) noexcept;
 
     // True on a party member (not the leader) while online. Safe from any thread.
     [[nodiscard]] bool IsPartyMember() const noexcept { return m_isPartyMember.load(std::memory_order_relaxed); }
@@ -44,6 +61,7 @@ private:
 
     // Member side
     void ResolveLeaderPartner() noexcept;
+    void ReportRefusal(uint32_t aFormId, ConversationVerdict aVerdict) const noexcept;
 
     void Reset() noexcept;
 
@@ -53,6 +71,8 @@ private:
     std::atomic<bool> m_isPartyMember{false};
     // Local form id of the NPC the leader is talking to, 0 if none or not loaded here.
     std::atomic<uint32_t> m_leaderPartnerFormId{0};
+    // Tick of the last refusal reported, to throttle callers that retry every frame.
+    std::atomic<uint64_t> m_lastRefusalTick{0};
 
     // Leader: the NPC we last reported, by local form id.
     uint32_t m_ownPartnerFormId{0};

@@ -19,6 +19,8 @@ namespace
 {
 // How often a member looks the leader's partner up again while it's set.
 constexpr double kResolveInterval = 0.5;
+// A refused caller usually retries every frame; report at most this often.
+constexpr uint64_t kRefusalReportIntervalMs = 3000;
 
 std::optional<entt::entity> FindEntityByFormId(World& aWorld, const uint32_t acFormId) noexcept
 {
@@ -59,6 +61,50 @@ DialogueService::DialogueService(World& aWorld, entt::dispatcher& aDispatcher, T
 bool DialogueService::IsLeaderTalkingTo(const uint32_t aFormId) const noexcept
 {
     return aFormId != 0 && m_leaderPartnerFormId.load(std::memory_order_relaxed) == aFormId;
+}
+
+DialogueService::ConversationVerdict DialogueService::CheckConversationStart(const Actor* apSpeaker, const bool aForceGreet) const noexcept
+{
+    // Solo players and the leader talk freely.
+    if (!apSpeaker || !IsPartyMember())
+        return ConversationVerdict::kAllow;
+
+    // Joining the leader's conversation would play its lines twice and split the dialogue state.
+    if (IsLeaderTalkingTo(apSpeaker->formID))
+        return ConversationVerdict::kLeaderIsTalking;
+
+    return ConversationVerdict::kAllow;
+}
+
+void DialogueService::OnConversationRefused(const Actor* apSpeaker, const ConversationVerdict aVerdict) noexcept
+{
+    if (!apSpeaker)
+        return;
+
+    const uint64_t cNow = GetTickCount64();
+    uint64_t last = m_lastRefusalTick.load(std::memory_order_relaxed);
+    if (cNow - last < kRefusalReportIntervalMs || !m_lastRefusalTick.compare_exchange_strong(last, cNow, std::memory_order_relaxed))
+        return;
+
+    const uint32_t cFormId = apSpeaker->formID;
+    m_world.GetRunner().Queue([this, cFormId, aVerdict]() { ReportRefusal(cFormId, aVerdict); });
+}
+
+void DialogueService::ReportRefusal(const uint32_t aFormId, const ConversationVerdict aVerdict) const noexcept
+{
+    const auto* pActor = Cast<Actor>(TESForm::GetById(aFormId));
+    const char* pName = pActor && pActor->baseForm ? pActor->baseForm->GetName() : nullptr;
+    if (!pName || !*pName)
+        pName = "them";
+
+    switch (aVerdict)
+    {
+    case ConversationVerdict::kLeaderIsTalking:
+        spdlog::info("[DialogueService] Refused a conversation with {:X}: the party leader is talking to them", aFormId);
+        Utils::ShowHudMessage(fmt::format("The party leader is talking to {}.", pName).c_str());
+        break;
+    default: break;
+    }
 }
 
 void DialogueService::OnUpdate(const UpdateEvent& acEvent) noexcept
