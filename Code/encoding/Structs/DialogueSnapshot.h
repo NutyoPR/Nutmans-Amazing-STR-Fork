@@ -10,7 +10,7 @@ using TiltedPhoques::Vector;
  */
 struct DialogueTopic
 {
-    bool operator==(const DialogueTopic& acRhs) const noexcept { return Text == acRhs.Text && Index == acRhs.Index && IsNew == acRhs.IsNew && Votes == acRhs.Votes; }
+    bool operator==(const DialogueTopic& acRhs) const noexcept { return Text == acRhs.Text && Index == acRhs.Index && IsNew == acRhs.IsNew && Votes == acRhs.Votes && IsService == acRhs.IsService; }
     bool operator!=(const DialogueTopic& acRhs) const noexcept { return !operator==(acRhs); }
 
     void Serialize(TiltedPhoques::Buffer::Writer& aWriter) const noexcept;
@@ -22,6 +22,8 @@ struct DialogueTopic
     bool IsNew{};
     // Players who voted for it this turn.
     uint8_t Votes{};
+    // A shop, training or other service topic: not voted on, and played on the game of whoever picks it.
+    bool IsService{};
 };
 
 /**

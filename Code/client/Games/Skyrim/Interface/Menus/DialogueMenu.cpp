@@ -72,7 +72,7 @@ void HookInvoke(void* apMovieView, const char* apMethod, FxResponseArgsBase& aAr
             const uint32_t cCount = aArgs.GetValues(&pValues);
             // Skip the slot reserved for the method name.
             if (pValues && cCount >= 1)
-                World::Get().GetPartyDialogueService().OnLeaderMenuCall(apMethod, pValues + 1, cCount - 1);
+                World::Get().GetPartyDialogueService().OnDialogueMenuCall(apMethod, pValues + 1, cCount - 1);
         }
     }
 

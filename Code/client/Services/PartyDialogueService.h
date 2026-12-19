@@ -2,6 +2,7 @@
 
 #include <Structs/DialogueSnapshot.h>
 
+#include <atomic>
 #include <chrono>
 #include <mutex>
 #include <random>
@@ -27,6 +28,11 @@ struct Actor;
  *   weighted by votes. With only one topic there's nothing to wait for.
  * - Lines: a line is skipped once everyone taking part has asked to skip it.
  * - The leader can go ahead without the others by clicking again while waiting.
+ * - Shop, training and other service topics aren't voted on: they open on the game of whoever picks them.
+ *
+ * A member who starts a conversation of their own keeps it if it only offers service and small-talk topics. If it
+ * offers a story topic, it moves to the leader's game, which opens it with the NPC, and everyone in range joins. See
+ * ClassifyQuest in the .cpp for what counts as story.
  *
  * Taking part means being within kRange of the NPC: in the same worldspace outdoors, or in the same cell and on about
  * the same floor indoors. A member who closes the menu stops being waited for, until they talk to the NPC again. A
@@ -47,12 +53,16 @@ struct PartyDialogueService
     // Indoors, how far above or below the NPC they may be (a cell can span several floors).
     static constexpr float kInteriorHeightLimit = 384.f;
 
-    // Leader, from the DialogueMenu hooks. Safe from any thread.
-    void OnLeaderMenuCall(const char* apMethod, const GFxValue* apArgs, uint32_t aCount) noexcept;
+    // From the DialogueMenu hooks, for every call the game makes into its dialogue menu's movie. Safe from any thread.
+    void OnDialogueMenuCall(const char* apMethod, const GFxValue* apArgs, uint32_t aCount) noexcept;
     // False holds the click back for the vote. When true, aPlayIndex is the topic to play (the vote's pick).
     [[nodiscard]] bool OnLeaderTopicClicked(uint32_t aTopicIndex, uint32_t& aPlayIndex) noexcept;
     // False holds the skip back for the vote.
     [[nodiscard]] bool OnLeaderSkip() noexcept;
+
+    // Member: true while a conversation with this NPC is one the player asked to have on their own game (a service topic
+    // they picked in the party's conversation). Safe from any thread.
+    [[nodiscard]] bool IsServiceConversation(uint32_t aFormId) const noexcept;
 
     // Member, from PartyDialogueMenu's callbacks.
     void OnMirrorTopicClicked(uint32_t aTopicIndex) noexcept;
@@ -83,6 +93,8 @@ struct PartyDialogueService
         uint64_t MirrorOpens{};
         uint64_t MovieCallsCaptured{};
         uint64_t SpeechChecksAveraged{};
+        uint64_t ConversationsMovedToLeader{};
+        uint64_t ServiceTopicsLocal{};
         // How long the last and the longest vote took, from the leader's list showing to the pick.
         uint64_t LastVoteMs{};
         uint64_t LongestVoteMs{};
@@ -110,6 +122,13 @@ private:
         kMember,
     };
 
+    // A member asked the leader's game to open a conversation with an NPC.
+    struct StartRequest
+    {
+        uint32_t FormId{};
+        uint32_t PlayerId{};
+    };
+
     // Something the leader's game has to do once the vote allows it.
     struct LeaderAction
     {
@@ -130,6 +149,7 @@ private:
     // Party members within kRange of apCenter, the local player first.
     [[nodiscard]] Vector<uint32_t> FindPlayersInRange(const Actor* apCenter) const noexcept;
     void EndLeaderConversation() noexcept;
+    void HandleStartRequest(const StartRequest& acRequest) noexcept;
     [[nodiscard]] LeaderAction CheckVotesLocked() noexcept;
     [[nodiscard]] uint32_t PickTopicLocked() noexcept;
     [[nodiscard]] bool HasEveryoneVotedLocked(const Vector<uint32_t>& acVoters) const noexcept;
@@ -145,6 +165,9 @@ private:
     void ApplyToMirror(bool aFull) noexcept;
     void SendVote(uint8_t aKind, uint32_t aSeq, uint32_t aValue) noexcept;
     void ReportSpeechcraft(double aDelta) noexcept;
+    // Moves the player's own conversation to the leader's game if it offers a story topic.
+    void CheckLocalConversation() noexcept;
+    void UpdateServiceConversation(double aDelta) noexcept;
     [[nodiscard]] bool IsLocalPlayerBusy() const noexcept;
 
     void Reset() noexcept;
@@ -179,6 +202,7 @@ private:
     // Outside a conversation: members near the leader, who take part in one that starts now. The first topic list is
     // checked before the participants are known.
     Vector<uint32_t> m_nearbyPlayers{};
+    std::optional<StartRequest> m_pendingStart{};
     double m_lastAverageLogged{-1.0};
     double m_participantsCooldown{0.0};
     // For the summary logged when a conversation ends.
@@ -200,6 +224,15 @@ private:
     bool m_leftWhileBusy{false};
     double m_busyCooldown{0.0};
     bool m_busy{false};
+    // The player's own conversation got a new topic list to check.
+    bool m_checkLocalConversation{false};
+    // The own conversation already moved to the leader, so it isn't sent twice.
+    uint32_t m_routedFormId{0};
+    // A service topic picked in the party's conversation: the NPC to talk to on this game once the menu is gone.
+    std::atomic<uint32_t> m_serviceFormId{0};
+    bool m_serviceActivatePending{false};
+    bool m_serviceStarted{false};
+    double m_serviceAge{0.0};
     // Speechcraft last reported, times 100.
     uint32_t m_reportedSpeechcraft{UINT32_MAX};
     double m_speechcraftCooldown{0.0};

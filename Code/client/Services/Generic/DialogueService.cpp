@@ -70,8 +70,9 @@ DialogueService::ConversationVerdict DialogueService::CheckConversationStart(con
     if (!apSpeaker || !IsPartyMember())
         return ConversationVerdict::kAllow;
 
-    // Joining the leader's conversation would play its lines twice and split the dialogue state.
-    if (IsLeaderTalkingTo(apSpeaker->formID))
+    // Joining the leader's conversation would play its lines twice and split the dialogue state. A service topic the
+    // player picked in the party's conversation (a shop) is the exception: it has to open on this game.
+    if (IsLeaderTalkingTo(apSpeaker->formID) && !m_world.GetPartyDialogueService().IsServiceConversation(apSpeaker->formID))
         return ConversationVerdict::kLeaderIsTalking;
 
     // NPCs walk up to and greet "the player" of the game that runs their AI. The leader claims ownership of the NPCs

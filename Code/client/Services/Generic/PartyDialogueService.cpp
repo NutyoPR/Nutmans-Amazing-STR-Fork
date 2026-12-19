@@ -15,6 +15,7 @@
 #include <Actor.h>
 #include <PlayerCharacter.h>
 #include <Forms/ActorValueInfo.h>
+#include <Forms/TESQuest.h>
 #include <Forms/TESObjectCELL.h>
 #include <Games/Misc/MenuTopicManager.h>
 #include <Interface/IMenu.h>
@@ -27,6 +28,10 @@ namespace
 {
 constexpr double kParticipantsInterval = 0.5;
 constexpr double kSpeechcraftInterval = 1.0;
+// How long a service conversation the player asked for may take to start.
+constexpr double kServiceStartTimeout = 10.0;
+// Quests of type None with at least this many stages are story quests, see ClassifyQuest.
+constexpr uint32_t kStoryStageCount = 5;
 constexpr double kBusyInterval = 0.5;
 // How long the UI gets to open or take down the menu before we ask again or force it.
 constexpr double kMirrorRequestTimeout = 2.0;
@@ -36,6 +41,71 @@ constexpr double kMirrorRequestTimeout = 2.0;
 constexpr const char* kBusyMenus[] = {"Dialogue Menu",  "BarterMenu", "GiftMenu",    "Training Menu", "ContainerMenu",   "InventoryMenu", "MagicMenu",
                                       "Lockpicking Menu", "Book Menu", "Journal Menu", "MapMenu",       "Console",         "Loading Menu",  "Sleep/Wait Menu",
                                       "Crafting Menu",  "TweenMenu",  "StatsMenu",   "FavoritesMenu", "LevelUp Menu",    "RaceSex Menu",  "MessageBoxMenu"};
+
+enum class TopicKind : uint8_t
+{
+    // Small talk: voted on in the party's conversation, fine in a member's own.
+    kGeneric,
+    // Moves a member's conversation to the leader's game.
+    kStory,
+    // Shops, training, banks: never voted on, played on the game of whoever picks it.
+    kService,
+};
+
+// What a topic is, from its quest. Checked against Enderal's data (Skyrim.esm and Forgotten Stories): main, guild and
+// side quests (types 1, 3, 4, 5, 8) own the story topics; Miscellaneous (6) owns MerchantDialogue, BankSystem,
+// GenericDialogue and the like. Type None (0) mixes both: the story quests among them (MQ09, MQ10a, NQ05, NQ06, NQ26)
+// have 5 to 18 stages, the small-talk and companion quests (ArkGenericDialogue, JesparDialogue...) 4 at most. NQ20 (2
+// stages) is the one story quest this misses.
+TopicKind ClassifyQuest(const TESQuest* apQuest) noexcept
+{
+    if (!apQuest)
+        return TopicKind::kGeneric;
+
+    switch (apQuest->type)
+    {
+    case TESQuest::Type::Miscellaneous: return TopicKind::kService;
+    case TESQuest::Type::None:
+    {
+        uint32_t stages = 0;
+        for (TESQuest::Stage* pStage : const_cast<TESQuest*>(apQuest)->stages)
+        {
+            if (pStage)
+                ++stages;
+        }
+        return stages >= kStoryStageCount ? TopicKind::kStory : TopicKind::kGeneric;
+    }
+    default: return TopicKind::kStory;
+    }
+}
+
+// The kind of each topic the dialogue menu shows, by the menu's topic index.
+Vector<std::pair<uint32_t, TopicKind>> ReadTopicKinds() noexcept
+{
+    Vector<std::pair<uint32_t, TopicKind>> kinds;
+
+    const MenuTopicManager* pManager = MenuTopicManager::Get();
+    if (!pManager || !pManager->pOptions)
+        return kinds;
+
+    const auto* pEntry = &pManager->pOptions->entry;
+    if (pManager->skipFirstOption)
+        pEntry = pEntry->next;
+
+    for (uint32_t index = 0; pEntry && pEntry->data; pEntry = pEntry->next, ++index)
+    {
+        if (!pEntry->data->hidden)
+            kinds.emplace_back(index, ClassifyQuest(pEntry->data->parentQuest));
+    }
+
+    return kinds;
+}
+
+const char* GetName(const Actor* apActor) noexcept
+{
+    const char* pName = apActor && apActor->baseForm ? apActor->baseForm->GetName() : nullptr;
+    return pName && *pName ? pName : "them";
+}
 
 String ReadString(const GFxValue& acValue) noexcept
 {
@@ -190,10 +260,21 @@ bool PartyDialogueService::IsMirrorOpen() const noexcept
 // Leader
 // ---------------------------------------------------------------------------------------------------------------------
 
-void PartyDialogueService::OnLeaderMenuCall(const char* apMethod, const GFxValue* apArgs, const uint32_t aCount) noexcept
+void PartyDialogueService::OnDialogueMenuCall(const char* apMethod, const GFxValue* apArgs, const uint32_t aCount) noexcept
 {
     std::scoped_lock lock(m_mutex);
-    if (m_role != Role::kLeader || !apMethod)
+    if (!apMethod)
+        return;
+
+    // A member's own conversation: its topics are checked on the next update.
+    if (m_role == Role::kMember)
+    {
+        if (std::strcmp(apMethod, DialogueMenu::kPopulateDialogueList) == 0)
+            m_checkLocalConversation = true;
+        return;
+    }
+
+    if (m_role != Role::kLeader)
         return;
 
     ++m_stats.MovieCallsCaptured;
@@ -228,6 +309,15 @@ void PartyDialogueService::OnLeaderMenuCall(const char* apMethod, const GFxValue
             snapshot.Topics.push_back(std::move(topic));
         }
         snapshot.SelectedIndex = aCount >= 1 ? static_cast<int32_t>(ReadNumber(apArgs[aCount - 1])) : -1;
+        // The game calls this with MenuTopicManager's list built and locked.
+        for (const auto& [cIndex, cKind] : ReadTopicKinds())
+        {
+            for (auto& topic : snapshot.Topics)
+            {
+                if (topic.Index == cIndex)
+                    topic.IsService = cKind == TopicKind::kService;
+            }
+        }
         snapshot.ListShown = false;
         ++snapshot.TurnSeq;
         m_topicVotes.clear();
@@ -263,8 +353,9 @@ bool PartyDialogueService::OnLeaderTopicClicked(const uint32_t aTopicIndex, uint
     if (m_role != Role::kLeader || !m_snapshot.InConversation)
         return true;
 
-    // Alone, or nothing to choose from: play it as the game would.
-    if (m_snapshot.Participants.size() <= 1 || m_snapshot.Topics.size() <= 1)
+    // Alone, nothing to choose from, or the leader's own shopping: play it as the game would.
+    const DialogueTopic* pTopic = FindTopicLocked(aTopicIndex);
+    if (m_snapshot.Participants.size() <= 1 || m_snapshot.Topics.size() <= 1 || (pTopic && pTopic->IsService))
     {
         ++m_stats.TopicsPlayed;
         return true;
@@ -387,6 +478,18 @@ void PartyDialogueService::OnNotifyDialogueVote(const NotifyDialogueVote& acMess
         m_participantsCooldown = 0.0;
         spdlog::info("[PartyDialogue] {} wants back into the conversation", cName);
         break;
+    case DialogueVoteRequest::kStartConversation:
+    {
+        const auto cEntity = Utils::FindEntityByServerId(acMessage.Value);
+        const auto* pFormId = cEntity ? m_world.try_get<FormIdComponent>(*cEntity) : nullptr;
+        if (!pFormId)
+        {
+            spdlog::info("[PartyDialogue] {} asked for a conversation with server id {:X}, which isn't loaded here", cName, acMessage.Value);
+            return;
+        }
+        m_pendingStart = StartRequest{pFormId->Id, acMessage.PlayerId};
+        return;
+    }
     default: return;
     }
 
@@ -396,6 +499,14 @@ void PartyDialogueService::OnNotifyDialogueVote(const NotifyDialogueVote& acMess
 
 void PartyDialogueService::UpdateLeader(const double aDelta) noexcept
 {
+    std::optional<StartRequest> start;
+    {
+        std::scoped_lock lock(m_mutex);
+        start = std::exchange(m_pendingStart, std::nullopt);
+    }
+    if (start)
+        HandleStartRequest(*start);
+
     const Actor* pSpeaker = DialogueMenu::IsOpen() ? FindConversationSpeaker() : nullptr;
 
     bool inConversation;
@@ -578,6 +689,40 @@ void PartyDialogueService::EndLeaderConversation() noexcept
     m_transport.Send(request);
 }
 
+void PartyDialogueService::HandleStartRequest(const StartRequest& acRequest) noexcept
+{
+    auto* pNpc = Cast<Actor>(TESForm::GetById(acRequest.FormId));
+    PlayerCharacter* pPlayer = PlayerCharacter::Get();
+    if (!pNpc || !pPlayer)
+        return;
+
+    const String cName = GetPlayerName(m_world, acRequest.PlayerId);
+    const char* pNpcName = GetName(pNpc);
+
+    const char* pReason = nullptr;
+    if (DialogueMenu::IsOpen())
+        pReason = "already in a conversation";
+    else if (IsLocalPlayerBusy())
+        pReason = "busy in a menu";
+    else if (!IsInRange(pNpc, pPlayer))
+        pReason = "too far away";
+
+    if (pReason)
+    {
+        spdlog::info("[PartyDialogue] {} asked for a conversation with {:X}; not opened, the leader is {}", cName, acRequest.FormId, pReason);
+        Utils::ShowHudMessage(fmt::format("{} wants you to talk to {}.", cName, pNpcName).c_str());
+        return;
+    }
+
+    spdlog::info("[PartyDialogue] Opening the conversation with {:X} {} asked for", acRequest.FormId, cName);
+    {
+        std::scoped_lock lock(m_mutex);
+        ++m_stats.ConversationsMovedToLeader;
+    }
+    // As if the leader talked to them: TESNPC::Activate starts the conversation for the player activator.
+    pNpc->Activate(pPlayer, 0, nullptr, 1, 0);
+}
+
 PartyDialogueService::LeaderAction PartyDialogueService::CheckVotesLocked() noexcept
 {
     if (m_leaderHoldsTopic && HasEveryoneVotedLocked(m_snapshot.TopicVoters))
@@ -727,6 +872,15 @@ void PartyDialogueService::OnNotifyDialogueSnapshot(const NotifyDialogueSnapshot
 void PartyDialogueService::UpdateMember(const double aDelta) noexcept
 {
     ReportSpeechcraft(aDelta);
+    UpdateServiceConversation(aDelta);
+
+    bool checkLocal;
+    {
+        std::scoped_lock lock(m_mutex);
+        checkLocal = std::exchange(m_checkLocalConversation, false);
+    }
+    if (checkLocal)
+        CheckLocalConversation();
 
     const bool cMirrorOpen = TrackMirror();
 
@@ -906,9 +1060,40 @@ bool PartyDialogueService::TrackMirror() noexcept
 void PartyDialogueService::OnMirrorTopicClicked(const uint32_t aTopicIndex) noexcept
 {
     uint32_t turn;
+    bool isService = false;
+    uint32_t speakerId = 0;
     {
         std::scoped_lock lock(m_mutex);
         turn = m_leaderSnapshot.TurnSeq;
+        speakerId = m_leaderSnapshot.SpeakerId;
+        for (const auto& cTopic : m_leaderSnapshot.Topics)
+        {
+            if (cTopic.Index == aTopicIndex)
+                isService = cTopic.IsService;
+        }
+    }
+
+    // A shop or the like: leave the party's conversation and talk to the NPC on this game, where it has to open.
+    if (isService)
+    {
+        const auto cEntity = speakerId ? Utils::FindEntityByServerId(speakerId) : std::nullopt;
+        const auto* pFormId = cEntity ? m_world.try_get<FormIdComponent>(*cEntity) : nullptr;
+        if (pFormId)
+        {
+            spdlog::info("[PartyDialogue] Picked service topic {}: talking to {:X} on this game", aTopicIndex, pFormId->Id);
+            m_serviceFormId.store(pFormId->Id, std::memory_order_relaxed);
+            m_serviceActivatePending = true;
+            m_serviceStarted = false;
+            m_serviceAge = 0.0;
+            // Not from inside the movie's own callback: the next update takes the menu down (m_leftByPlayer).
+            m_leftByPlayer = true;
+            SendVote(DialogueVoteRequest::kLeave, 0, 0);
+            {
+                std::scoped_lock lock(m_mutex);
+                ++m_stats.ServiceTopicsLocal;
+            }
+            return;
+        }
     }
 
     spdlog::info("[PartyDialogue] Picked topic {} for turn {}", aTopicIndex, turn);
@@ -1045,6 +1230,96 @@ void PartyDialogueService::AdjustSpeechCheck(double& aValue) noexcept
     aValue = cAverage;
 }
 
+bool PartyDialogueService::IsServiceConversation(const uint32_t aFormId) const noexcept
+{
+    return aFormId != 0 && m_serviceFormId.load(std::memory_order_relaxed) == aFormId;
+}
+
+void PartyDialogueService::CheckLocalConversation() noexcept
+{
+    const Actor* pNpc = FindConversationSpeaker();
+    if (!pNpc || pNpc->formID == m_routedFormId || IsServiceConversation(pNpc->formID))
+        return;
+
+    uint32_t story = 0, service = 0, generic = 0;
+    for (const auto& [cIndex, cKind] : ReadTopicKinds())
+    {
+        switch (cKind)
+        {
+        case TopicKind::kStory: ++story; break;
+        case TopicKind::kService: ++service; break;
+        default: ++generic; break;
+        }
+    }
+
+    spdlog::info("[PartyDialogue] Own conversation with {:X}: {} story, {} service, {} other topics", pNpc->formID, story, service, generic);
+    if (story == 0)
+        return;
+
+    const auto cServerId = FindServerId(m_world, pNpc->formID);
+    if (!cServerId)
+    {
+        spdlog::info("[PartyDialogue] {:X} has no server id, so the conversation stays on this game", pNpc->formID);
+        return;
+    }
+
+    m_routedFormId = pNpc->formID;
+    SendVote(DialogueVoteRequest::kStartConversation, 0, *cServerId);
+
+    // Whether the leader is close enough, as this game sees it; the leader's game decides.
+    const uint32_t cLeaderId = m_world.GetPartyService().GetLeaderPlayerId();
+    bool leaderInRange = false;
+    const auto view = m_world.view<PlayerComponent, FormIdComponent>();
+    for (const auto entity : view)
+    {
+        if (view.get<PlayerComponent>(entity).Id == cLeaderId)
+            leaderInRange = IsInRange(pNpc, Cast<Actor>(TESForm::GetById(view.get<FormIdComponent>(entity).Id)));
+    }
+
+    Utils::ShowHudMessage(leaderInRange ? "The party leader takes this conversation." : "The party leader needs to be here to talk about this.");
+
+    // Closes the menu the way the player would (Tab): it fades, then the game's CloseMenu ends the conversation.
+    if (const IMenu* pMenu = DialogueMenu::Get())
+        DialogueMenu::InvokeMovie(pMenu->uiMovie, DialogueMenu::kStartHideMenu, nullptr, 0);
+}
+
+void PartyDialogueService::UpdateServiceConversation(const double aDelta) noexcept
+{
+    const MenuTopicManager* pManager = MenuTopicManager::Get();
+    const bool cTalking = pManager && pManager->menuOpen;
+    if (!cTalking)
+        m_routedFormId = 0;
+
+    const uint32_t cServiceFormId = m_serviceFormId.load(std::memory_order_relaxed);
+    if (!cServiceFormId)
+        return;
+
+    m_serviceAge += aDelta;
+
+    if (m_serviceActivatePending && !PartyDialogueMenu::Get())
+    {
+        m_serviceActivatePending = false;
+        auto* pNpc = Cast<Actor>(TESForm::GetById(cServiceFormId));
+        if (PlayerCharacter* pPlayer = PlayerCharacter::Get(); pNpc && pPlayer)
+            pNpc->Activate(pPlayer, 0, nullptr, 1, 0);
+        return;
+    }
+
+    if (cTalking)
+    {
+        m_serviceStarted = true;
+        return;
+    }
+
+    // The conversation the player asked for ended, or never started.
+    if (m_serviceStarted || (!m_serviceActivatePending && m_serviceAge > kServiceStartTimeout))
+    {
+        spdlog::info("[PartyDialogue] Own conversation with {:X} for a service topic is over", cServiceFormId);
+        m_serviceFormId.store(0, std::memory_order_relaxed);
+        m_serviceStarted = false;
+    }
+}
+
 bool PartyDialogueService::IsLocalPlayerBusy() const noexcept
 {
     if (const MenuTopicManager* pManager = MenuTopicManager::Get(); pManager && pManager->menuOpen)
@@ -1135,6 +1410,8 @@ void PartyDialogueService::Reset() noexcept
         m_participantsCooldown = 0.0;
         m_speechcraft.clear();
         m_nearbyPlayers.clear();
+        m_pendingStart.reset();
+        m_checkLocalConversation = false;
         m_lastAverageLogged = -1.0;
 
         m_leaderSnapshot = {};
@@ -1148,6 +1425,11 @@ void PartyDialogueService::Reset() noexcept
     m_mirrorRequestAge = 0.0;
     m_reportedSpeechcraft = UINT32_MAX;
     m_speechcraftCooldown = 0.0;
+    m_routedFormId = 0;
+    m_serviceFormId.store(0, std::memory_order_relaxed);
+    m_serviceActivatePending = false;
+    m_serviceStarted = false;
+    m_serviceAge = 0.0;
 
     if (closeMirror)
         PartyDialogueMenu::Close();
