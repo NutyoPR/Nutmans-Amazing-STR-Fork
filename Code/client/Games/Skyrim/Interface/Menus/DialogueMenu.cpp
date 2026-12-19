@@ -14,7 +14,7 @@
 // the name of the ExternalInterface callback gfx.io.GameDelegate registers. DialogueMenu's populate (51515,
 // 14092b0d0) calls it with "PopulateDialogueList" and "ShowDialogueList" on IMenu::uiMovie.
 //
-// DialogueMenu::Accept (14092a980) registers SkipText (51508, 14092ab30), TopicClicked (51509, 14092ab70), FadeDone,
+// GameDialogueMenu::Accept (14092a980) registers SkipText (51508, 14092ab30), TopicClicked (51509, 14092ab70), FadeDone,
 // CloseMenu and PlaySound. TopicClicked checks pHandler, numArgs == 1 and a number argument, then plays the topic under
 // MenuTopicManager's lock (PlayDialogueOption, 35269). SkipText takes the same lock and skips (35290). Neither reads
 // anything else from the args, so calling them later with args built here is the same as the click.
@@ -51,8 +51,8 @@ bool IsMirroredCall(const char* apMethod) noexcept
     if (!apMethod)
         return false;
 
-    for (const char* pName : {DialogueMenu::kSetSpeakerName, DialogueMenu::kShowDialogueText, DialogueMenu::kHideDialogueText, DialogueMenu::kPopulateDialogueList, DialogueMenu::kShowDialogueList,
-                              DialogueMenu::kNotifyVoiceReady, DialogueMenu::kStartHideMenu})
+    for (const char* pName : {GameDialogueMenu::kSetSpeakerName, GameDialogueMenu::kShowDialogueText, GameDialogueMenu::kHideDialogueText, GameDialogueMenu::kPopulateDialogueList, GameDialogueMenu::kShowDialogueList,
+                              GameDialogueMenu::kNotifyVoiceReady, GameDialogueMenu::kStartHideMenu})
     {
         if (std::strcmp(apMethod, pName) == 0)
             return true;
@@ -65,7 +65,7 @@ void HookInvoke(void* apMovieView, const char* apMethod, FxResponseArgsBase& aAr
 {
     if (IsMirroredCall(apMethod))
     {
-        const IMenu* pMenu = DialogueMenu::Get();
+        const IMenu* pMenu = GameDialogueMenu::Get();
         if (pMenu && pMenu->uiMovie == apMovieView)
         {
             GFxValue* pValues = nullptr;
@@ -108,7 +108,7 @@ void HookSkipText(const FxDelegateArgs* apArgs)
 }
 } // namespace
 
-namespace DialogueMenu
+namespace GameDialogueMenu
 {
 bool IsOpen() noexcept
 {
@@ -182,7 +182,7 @@ void AllowClick() noexcept
     if (const IMenu* pMenu = Get())
         InvokeMovie(pMenu->uiMovie, kNotifyVoiceReady, nullptr, 0);
 }
-} // namespace DialogueMenu
+} // namespace GameDialogueMenu
 
 static TiltedPhoques::Initializer s_dialogueMenuInit(
     []()

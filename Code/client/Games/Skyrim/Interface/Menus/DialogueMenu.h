@@ -10,7 +10,7 @@
  * the UI mods we checked: see kMovieCalls. The hooks here only report and hold things back; PartyDialogueService
  * decides. Addresses and layouts are in the .cpp, with where each one was confirmed.
  */
-namespace DialogueMenu
+namespace GameDialogueMenu
 {
 // Calls the game makes into the movie that the party mirrors. Each one takes the arguments the movie's
 // gfx.io.GameDelegate callback of the same name takes (DialogueMenu.as, InitExtensions).
@@ -35,4 +35,4 @@ bool PlaySkip() noexcept;
 
 // Makes the open menu accept a click again (it takes one per line), see kNotifyVoiceReady.
 void AllowClick() noexcept;
-} // namespace DialogueMenu
+} // namespace GameDialogueMenu
