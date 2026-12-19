@@ -1,0 +1,266 @@
+#include <Services/DialogueService.h>
+
+#include <Services/PartyService.h>
+#include <Services/TransportService.h>
+
+#include <Events/UpdateEvent.h>
+#include <Events/DisconnectedEvent.h>
+#include <Events/PartyLeftEvent.h>
+
+#include <Messages/DialogueStateRequest.h>
+#include <Messages/NotifyDialogueState.h>
+
+#include <Actor.h>
+#include <Games/Misc/MenuTopicManager.h>
+#include <Interface/UI.h>
+#include <World.h>
+
+namespace
+{
+// How often a member looks the leader's partner up again while it's set.
+constexpr double kResolveInterval = 0.5;
+// A refused caller usually retries every frame; report at most this often.
+constexpr uint64_t kRefusalReportIntervalMs = 3000;
+
+std::optional<entt::entity> FindEntityByFormId(World& aWorld, const uint32_t acFormId) noexcept
+{
+    const auto view = aWorld.view<FormIdComponent>();
+    for (const auto entity : view)
+    {
+        if (view.get<FormIdComponent>(entity).Id == acFormId)
+            return entity;
+    }
+
+    return std::nullopt;
+}
+
+// Menus a conversation opens on top of itself. MenuTopicManager doesn't react to them (it only ends the
+// conversation when the Dialogue Menu closes, on a teleport or when the speaker goes away), but whether the
+// UI keeps the Dialogue Menu open under them isn't checked, so the partner is kept while one is open.
+bool IsConversationSubMenuOpen() noexcept
+{
+    UI* pUI = UI::Get();
+    if (!pUI)
+        return false;
+
+    return pUI->GetMenuOpen(BSFixedString("BarterMenu")) || pUI->GetMenuOpen(BSFixedString("GiftMenu")) ||
+           pUI->GetMenuOpen(BSFixedString("Training Menu"));
+}
+} // namespace
+
+DialogueService::DialogueService(World& aWorld, entt::dispatcher& aDispatcher, TransportService& aTransport) noexcept
+    : m_world(aWorld)
+    , m_transport(aTransport)
+{
+    m_updateConnection = aDispatcher.sink<UpdateEvent>().connect<&DialogueService::OnUpdate>(this);
+    m_disconnectedConnection = aDispatcher.sink<DisconnectedEvent>().connect<&DialogueService::OnDisconnected>(this);
+    m_partyLeftConnection = aDispatcher.sink<PartyLeftEvent>().connect<&DialogueService::OnPartyLeft>(this);
+    m_dialogueStateConnection = aDispatcher.sink<NotifyDialogueState>().connect<&DialogueService::OnNotifyDialogueState>(this);
+}
+
+bool DialogueService::IsLeaderTalkingTo(const uint32_t aFormId) const noexcept
+{
+    return aFormId != 0 && m_leaderPartnerFormId.load(std::memory_order_relaxed) == aFormId;
+}
+
+DialogueService::ConversationVerdict DialogueService::CheckConversationStart(const Actor* apSpeaker, const bool aForceGreet) const noexcept
+{
+    // Solo players and the leader talk freely.
+    if (!apSpeaker || !IsPartyMember())
+        return ConversationVerdict::kAllow;
+
+    // Joining the leader's conversation would play its lines twice and split the dialogue state.
+    if (IsLeaderTalkingTo(apSpeaker->formID))
+        return ConversationVerdict::kLeaderIsTalking;
+
+    // NPCs walk up to and greet "the player" of the game that runs their AI. The leader claims ownership of the NPCs
+    // its game loads, so a force-greet normally plays out on the leader's game. This catches the rest: the leader
+    // isn't near yet, an actor the leader doesn't claim, or a script greeting on this game. The NPC keeps its greet
+    // pending, as when the game itself refuses one, and gets it once the leader's game owns it.
+    if (aForceGreet)
+        return ConversationVerdict::kLeaderIsGreeted;
+
+    return ConversationVerdict::kAllow;
+}
+
+void DialogueService::OnConversationRefused(const Actor* apSpeaker, const ConversationVerdict aVerdict) noexcept
+{
+    const size_t cIndex = static_cast<size_t>(aVerdict);
+    if (!apSpeaker || aVerdict == ConversationVerdict::kAllow || cIndex >= m_lastRefusalTicks.size())
+        return;
+
+    auto& lastTick = m_lastRefusalTicks[cIndex];
+    const uint64_t cNow = GetTickCount64();
+    uint64_t last = lastTick.load(std::memory_order_relaxed);
+    if (cNow - last < kRefusalReportIntervalMs || !lastTick.compare_exchange_strong(last, cNow, std::memory_order_relaxed))
+        return;
+
+    const uint32_t cFormId = apSpeaker->formID;
+    m_world.GetRunner().Queue([this, cFormId, aVerdict]() { ReportRefusal(cFormId, aVerdict); });
+}
+
+void DialogueService::ReportRefusal(const uint32_t aFormId, const ConversationVerdict aVerdict) const noexcept
+{
+    const auto* pActor = Cast<Actor>(TESForm::GetById(aFormId));
+    const char* pName = pActor && pActor->baseForm ? pActor->baseForm->GetName() : nullptr;
+    if (!pName || !*pName)
+        pName = "them";
+
+    switch (aVerdict)
+    {
+    case ConversationVerdict::kLeaderIsTalking:
+        spdlog::info("[DialogueService] Refused a conversation with {:X}: the party leader is talking to them", aFormId);
+        Utils::ShowHudMessage(fmt::format("The party leader is talking to {}.", pName).c_str());
+        break;
+    case ConversationVerdict::kLeaderIsGreeted:
+        // No notice: the member didn't ask for this conversation.
+        spdlog::info("[DialogueService] Refused a conversation {:X} started with this player: NPCs only greet the party leader", aFormId);
+        break;
+    default: break;
+    }
+}
+
+void DialogueService::OnUpdate(const UpdateEvent& acEvent) noexcept
+{
+    const auto& partyService = m_world.GetPartyService();
+    const bool cInParty = m_transport.IsOnline() && partyService.IsInParty();
+    const bool cIsLeader = cInParty && partyService.IsLeader();
+
+    // A new leader, or a change of role, makes whatever we knew stale.
+    if (cInParty && (partyService.GetLeaderPlayerId() != m_lastLeaderId || cIsLeader != m_wasLeader))
+    {
+        Reset();
+        m_lastLeaderId = partyService.GetLeaderPlayerId();
+        m_wasLeader = cIsLeader;
+    }
+
+    m_isPartyMember.store(cInParty && !cIsLeader, std::memory_order_relaxed);
+
+    if (!cInParty)
+        return;
+
+    if (cIsLeader)
+    {
+        UpdateOwnConversation();
+        return;
+    }
+
+    m_resolveCooldown -= acEvent.Delta;
+    if (m_resolveCooldown <= 0.0)
+    {
+        m_resolveCooldown = kResolveInterval;
+        ResolveLeaderPartner();
+    }
+}
+
+void DialogueService::OnDisconnected(const DisconnectedEvent& acEvent) noexcept
+{
+    Reset();
+}
+
+void DialogueService::OnPartyLeft(const PartyLeftEvent& acEvent) noexcept
+{
+    Reset();
+}
+
+void DialogueService::OnNotifyDialogueState(const NotifyDialogueState& acMessage) noexcept
+{
+    const auto& partyService = m_world.GetPartyService();
+    if (!partyService.IsInParty() || partyService.IsLeader() || acMessage.PlayerId != partyService.GetLeaderPlayerId())
+        return;
+
+    spdlog::debug("[DialogueService] Leader {} {} conversation, speaker server id {:X}", acMessage.PlayerId, acMessage.InConversation ? "is in a" : "ended the", acMessage.SpeakerId);
+
+    // The report can arrive before OnUpdate has seen this leader; record it so that doesn't reset the state.
+    m_lastLeaderId = acMessage.PlayerId;
+    m_wasLeader = false;
+
+    if (acMessage.InConversation)
+        m_leaderPartnerServerId = acMessage.SpeakerId;
+    else
+        m_leaderPartnerServerId.reset();
+
+    m_resolveCooldown = kResolveInterval;
+    ResolveLeaderPartner();
+}
+
+void DialogueService::UpdateOwnConversation() noexcept
+{
+    const uint32_t cPartner = FindOwnConversationPartner();
+    const size_t cPartySize = m_world.GetPartyService().GetPartyMembers().size();
+
+    if (cPartner == m_ownPartnerFormId && (cPartner == 0 || cPartySize <= m_reportedPartySize))
+    {
+        m_reportedPartySize = cPartySize;
+        return;
+    }
+
+    m_ownPartnerFormId = cPartner;
+    m_reportedPartySize = cPartySize;
+    SendOwnConversation();
+}
+
+uint32_t DialogueService::FindOwnConversationPartner() const noexcept
+{
+    // MenuTopicManager sets speaker (0x68) and menuOpen (0xB1) when a conversation with the player starts
+    // (1405ef4c0 in 1.7.104) and clears both when it ends (full reset, 1405ee910).
+    if (const MenuTopicManager* pManager = MenuTopicManager::Get(); pManager && pManager->menuOpen && pManager->speaker)
+    {
+        if (const Actor* pSpeaker = Cast<Actor>(TESObjectREFR::GetByHandle(pManager->speaker.handle.iBits)))
+            return pSpeaker->formID;
+    }
+
+    if (m_ownPartnerFormId != 0 && IsConversationSubMenuOpen())
+        return m_ownPartnerFormId;
+
+    return 0;
+}
+
+void DialogueService::SendOwnConversation() const noexcept
+{
+    DialogueStateRequest request{};
+
+    if (m_ownPartnerFormId != 0)
+    {
+        const auto cEntity = FindEntityByFormId(m_world, m_ownPartnerFormId);
+        const auto cServerId = cEntity ? Utils::GetServerId(*cEntity) : std::nullopt;
+        if (!cServerId)
+        {
+            // Not synced (yet), so members have no way to find it. They aren't held back from it.
+            spdlog::info("[DialogueService] No server id for conversation partner {:X}, not shared with the party", m_ownPartnerFormId);
+            return;
+        }
+
+        request.InConversation = true;
+        request.SpeakerId = *cServerId;
+    }
+
+    spdlog::debug("[DialogueService] Sending conversation state: {}, partner {:X}, server id {:X}", request.InConversation, m_ownPartnerFormId, request.SpeakerId);
+
+    m_transport.Send(request);
+}
+
+void DialogueService::ResolveLeaderPartner() noexcept
+{
+    uint32_t formId = 0;
+
+    if (m_leaderPartnerServerId)
+    {
+        if (const auto cEntity = Utils::FindEntityByServerId(*m_leaderPartnerServerId))
+        {
+            if (const auto* pFormIdComponent = m_world.try_get<FormIdComponent>(*cEntity))
+                formId = pFormIdComponent->Id;
+        }
+    }
+
+    m_leaderPartnerFormId.store(formId, std::memory_order_relaxed);
+}
+
+void DialogueService::Reset() noexcept
+{
+    m_leaderPartnerFormId.store(0, std::memory_order_relaxed);
+    m_leaderPartnerServerId.reset();
+    m_ownPartnerFormId = 0;
+    m_reportedPartySize = 0;
+    m_resolveCooldown = 0.0;
+}

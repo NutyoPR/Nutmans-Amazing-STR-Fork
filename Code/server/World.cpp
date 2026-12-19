@@ -19,6 +19,7 @@
 #include <Services/DroppedItemService.h>
 #include <Services/VoiceService.h>
 #include <Services/ModMessageService.h>
+#include <Services/DialogueService.h>
 
 #include <es_loader/ESLoader.h>
 
@@ -51,6 +52,7 @@ World::World()
     ctx().emplace<DroppedItemService>(*this, m_dispatcher);
     ctx().emplace<VoiceService>(*this, m_dispatcher);
     ctx().emplace<ModMessageService>(*this, m_dispatcher);
+    ctx().emplace<DialogueService>(*this, m_dispatcher);
 
     ESLoader::ESLoader loader;
     // emplace loaded mods into modscomponent.

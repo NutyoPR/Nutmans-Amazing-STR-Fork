@@ -190,6 +190,47 @@ TEST_CASE("Encoding factory", "[encoding.factory]")
     }
 
     {
+        DialogueStateRequest request;
+        request.InConversation = true;
+        request.SpeakerId = 0x1234;
+
+        Buffer::Writer writer(&buff);
+        request.Serialize(writer);
+
+        Buffer::Reader reader(&buff);
+
+        const ClientMessageFactory factory;
+        auto pMessage = factory.Extract(reader);
+
+        REQUIRE(pMessage);
+        REQUIRE(pMessage->GetOpcode() == request.GetOpcode());
+
+        auto pRequest = CastUnique<DialogueStateRequest>(std::move(pMessage));
+        REQUIRE(*pRequest == request);
+    }
+
+    {
+        NotifyDialogueState notify;
+        notify.PlayerId = 2;
+        notify.InConversation = true;
+        notify.SpeakerId = 0x1234;
+
+        Buffer::Writer writer(&buff);
+        notify.Serialize(writer);
+
+        Buffer::Reader reader(&buff);
+
+        const ServerMessageFactory factory;
+        auto pMessage = factory.Extract(reader);
+
+        REQUIRE(pMessage);
+        REQUIRE(pMessage->GetOpcode() == notify.GetOpcode());
+
+        auto pNotify = CastUnique<NotifyDialogueState>(std::move(pMessage));
+        REQUIRE(*pNotify == notify);
+    }
+
+    {
         DropItemRequest request;
         request.LocalId = 0xFF001234;
         request.Item.BaseId = GameId(0, 0x12EB7);

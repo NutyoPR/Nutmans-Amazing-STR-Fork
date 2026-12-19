@@ -1819,6 +1819,33 @@ bool TP_MAKE_THISCALL(HookIsFleeing, Actor)
     return TiltedPhoques::ThisCall(RealIsFleeing, apThis);
 }
 
+struct TESTopicInfo;
+
+// Actor's override of TESObjectREFR::SetDialogueWithPlayer, vtable slot 0x41. Every conversation with the local
+// player starts here: the player talking to an NPC (TESNPC::Activate) passes aForceGreet = false, an NPC starting one
+// (force-greet packages, scripted activations, queued greets) passes true. aStart = false ends a conversation.
+TP_THIS_FUNCTION(TSetDialogueWithPlayer, bool, Actor, bool aStart, bool aForceGreet, TESTopicInfo* apTopic);
+static TSetDialogueWithPlayer* RealSetDialogueWithPlayer = nullptr;
+
+bool TP_MAKE_THISCALL(HookSetDialogueWithPlayer, Actor, bool aStart, bool aForceGreet, TESTopicInfo* apTopic)
+{
+    // Never stand in the way of a conversation ending.
+    if (aStart)
+    {
+        auto& dialogueService = World::Get().GetDialogueService();
+        const auto cVerdict = dialogueService.CheckConversationStart(apThis, aForceGreet);
+        if (cVerdict != DialogueService::ConversationVerdict::kAllow)
+        {
+            // The game refuses like this itself when the player can't talk: the caller keeps its greet and tries
+            // again later.
+            dialogueService.OnConversationRefused(apThis, cVerdict);
+            return false;
+        }
+    }
+
+    return TiltedPhoques::ThisCall(RealSetDialogueWithPlayer, apThis, aStart, aForceGreet, apTopic);
+}
+
 static TiltedPhoques::Initializer s_actorHooks(
     []()
     {
@@ -1854,6 +1881,7 @@ static TiltedPhoques::Initializer s_actorHooks(
         POINTER_SKYRIMSE(TSpeakSoundFunction, s_speakSoundFunction, 37542);
         POINTER_SKYRIMSE(TAddDeathItems, addDeathItems, 37198);
         POINTER_SKYRIMSE(TIsFleeing, isFleeing, 37577);
+        POINTER_SKYRIMSE(TSetDialogueWithPlayer, s_setDialogueWithPlayer, 37200);
         POINTER_SKYRIMSE(TProcessTracking, s_processTracking, 38009);
 
         RealActorProcess = s_actorProcess.Get();
@@ -1891,6 +1919,7 @@ static TiltedPhoques::Initializer s_actorHooks(
         RealSpeakSoundFunction = s_speakSoundFunction.Get();
         RealAddDeathItems = addDeathItems.Get();
         RealIsFleeing = isFleeing.Get();
+        RealSetDialogueWithPlayer = s_setDialogueWithPlayer.Get();
         RealProcessTracking = s_processTracking.Get();
 
         TP_HOOK(&RealActorProcess, HookActorProcess);
@@ -1925,4 +1954,5 @@ static TiltedPhoques::Initializer s_actorHooks(
         TP_HOOK(&RealSpeakSoundFunction, HookSpeakSoundFunction);
         TP_HOOK(&RealAddDeathItems, HookAddDeathItems);
         TP_HOOK(&RealIsFleeing, HookIsFleeing);
+        TP_HOOK(&RealSetDialogueWithPlayer, HookSetDialogueWithPlayer);
     });

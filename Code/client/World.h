@@ -9,6 +9,7 @@
 #include <Services/CharacterService.h>
 #include <Services/MagicService.h>
 #include <Services/DebugService.h>
+#include <Services/DialogueService.h>
 
 #include <Systems/ModSystem.h>
 
@@ -38,6 +39,8 @@ struct World : entt::registry
     const DebugService& GetDebugService() const noexcept { return ctx().at<const DebugService>(); }
     MagicService& GetMagicService() noexcept { return ctx().at<MagicService>(); }
     const MagicService& GetMagicService() const noexcept { return ctx().at<const MagicService>(); }
+    DialogueService& GetDialogueService() noexcept { return ctx().at<DialogueService>(); }
+    const DialogueService& GetDialogueService() const noexcept { return ctx().at<const DialogueService>(); }
 
     auto& GetDispatcher() noexcept { return m_dispatcher; }
 
