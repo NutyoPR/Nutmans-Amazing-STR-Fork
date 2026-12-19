@@ -13,6 +13,8 @@
 #include <Messages/NotifyDialogueVote.h>
 
 #include <Actor.h>
+#include <PlayerCharacter.h>
+#include <Forms/ActorValueInfo.h>
 #include <Forms/TESObjectCELL.h>
 #include <Games/Misc/MenuTopicManager.h>
 #include <Interface/IMenu.h>
@@ -24,6 +26,7 @@
 namespace
 {
 constexpr double kParticipantsInterval = 0.5;
+constexpr double kSpeechcraftInterval = 1.0;
 constexpr double kBusyInterval = 0.5;
 // How long the UI gets to open or take down the menu before we ask again or force it.
 constexpr double kMirrorRequestTimeout = 2.0;
@@ -339,6 +342,12 @@ void PartyDialogueService::OnNotifyDialogueVote(const NotifyDialogueVote& acMess
     if (m_role != Role::kLeader)
         return;
 
+    if (acMessage.VoteKind == DialogueVoteRequest::kSpeechcraft)
+    {
+        m_speechcraft[acMessage.PlayerId] = acMessage.Value;
+        return;
+    }
+
     ++m_stats.VotesReceived;
     const String cName = GetPlayerName(m_world, acMessage.PlayerId);
 
@@ -399,6 +408,22 @@ void PartyDialogueService::UpdateLeader(const double aDelta) noexcept
     {
         if (inConversation)
             EndLeaderConversation();
+
+        bool refreshNearby;
+        {
+            std::scoped_lock lock(m_mutex);
+            m_participantsCooldown -= aDelta;
+            refreshNearby = m_participantsCooldown <= 0.0;
+            if (refreshNearby)
+                m_participantsCooldown = kParticipantsInterval;
+        }
+
+        if (refreshNearby)
+        {
+            Vector<uint32_t> nearby = FindPlayersInRange(PlayerCharacter::Get());
+            std::scoped_lock lock(m_mutex);
+            m_nearbyPlayers = std::move(nearby);
+        }
         return;
     }
 
@@ -470,7 +495,7 @@ void PartyDialogueService::UpdateLeader(const double aDelta) noexcept
         m_transport.Send(*request);
 }
 
-void PartyDialogueService::UpdateParticipants(const Actor* apSpeaker) noexcept
+Vector<uint32_t> PartyDialogueService::FindPlayersInRange(const Actor* apCenter) const noexcept
 {
     const uint32_t cLocalId = m_transport.GetLocalPlayerId();
     const auto& cMembers = m_world.GetPartyService().GetPartyMembers();
@@ -484,9 +509,17 @@ void PartyDialogueService::UpdateParticipants(const Actor* apSpeaker) noexcept
             continue;
 
         const auto* pPlayer = Cast<Actor>(TESForm::GetById(view.get<FormIdComponent>(entity).Id));
-        if (IsInRange(apSpeaker, pPlayer))
+        if (IsInRange(apCenter, pPlayer))
             inRange.push_back(cPlayerId);
     }
+
+    return inRange;
+}
+
+void PartyDialogueService::UpdateParticipants(const Actor* apSpeaker) noexcept
+{
+    const uint32_t cLocalId = m_transport.GetLocalPlayerId();
+    const Vector<uint32_t> inRange = FindPlayersInRange(apSpeaker);
 
     std::scoped_lock lock(m_mutex);
     m_participantsCooldown = kParticipantsInterval;
@@ -693,6 +726,8 @@ void PartyDialogueService::OnNotifyDialogueSnapshot(const NotifyDialogueSnapshot
 
 void PartyDialogueService::UpdateMember(const double aDelta) noexcept
 {
+    ReportSpeechcraft(aDelta);
+
     const bool cMirrorOpen = TrackMirror();
 
     bool changed;
@@ -946,6 +981,70 @@ void PartyDialogueService::SendVote(const uint8_t aKind, const uint32_t aSeq, co
     ++m_stats.VotesSent;
 }
 
+void PartyDialogueService::ReportSpeechcraft(const double aDelta) noexcept
+{
+    m_speechcraftCooldown -= aDelta;
+    if (m_speechcraftCooldown > 0.0)
+        return;
+    m_speechcraftCooldown = kSpeechcraftInterval;
+
+    const PlayerCharacter* pPlayer = PlayerCharacter::Get();
+    if (!pPlayer)
+        return;
+
+    const float cSkill = std::max(pPlayer->GetActorValue(ActorValueInfo::kSpeechcraft), 0.f);
+    const uint32_t cValue = static_cast<uint32_t>(std::lround(cSkill * 100.f));
+    if (cValue == m_reportedSpeechcraft)
+        return;
+
+    m_reportedSpeechcraft = cValue;
+    SendVote(DialogueVoteRequest::kSpeechcraft, 0, cValue);
+}
+
+void PartyDialogueService::AdjustSpeechCheck(double& aValue) noexcept
+{
+    // Only while the leader's game is in a conversation with the player, which is when dialogue conditions are
+    // checked. A script reading the skill outside one gets the real value.
+    const MenuTopicManager* pManager = MenuTopicManager::Get();
+    if (!pManager || !pManager->menuOpen)
+        return;
+
+    std::scoped_lock lock(m_mutex);
+    if (m_role != Role::kLeader)
+        return;
+
+    const uint32_t cLocalId = m_transport.GetLocalPlayerId();
+    const Vector<uint32_t>& cGroup = m_snapshot.InConversation ? m_snapshot.Participants : m_nearbyPlayers;
+
+    double total = aValue;
+    uint32_t count = 1;
+    for (const uint32_t cId : cGroup)
+    {
+        if (cId == cLocalId)
+            continue;
+
+        const auto cIt = m_speechcraft.find(cId);
+        if (cIt == m_speechcraft.end())
+            continue;
+
+        total += cIt->second / 100.0;
+        ++count;
+    }
+
+    if (count <= 1)
+        return;
+
+    const double cAverage = total / count;
+    ++m_stats.SpeechChecksAveraged;
+    if (std::abs(cAverage - m_lastAverageLogged) >= 0.01)
+    {
+        m_lastAverageLogged = cAverage;
+        spdlog::info("[PartyDialogue] Speech checks use the party's average Speechcraft {:.2f} ({} players, leader {:.2f})", cAverage, count, aValue);
+    }
+
+    aValue = cAverage;
+}
+
 bool PartyDialogueService::IsLocalPlayerBusy() const noexcept
 {
     if (const MenuTopicManager* pManager = MenuTopicManager::Get(); pManager && pManager->menuOpen)
@@ -1034,6 +1133,9 @@ void PartyDialogueService::Reset() noexcept
         m_notices.clear();
         m_speakerFormId = 0;
         m_participantsCooldown = 0.0;
+        m_speechcraft.clear();
+        m_nearbyPlayers.clear();
+        m_lastAverageLogged = -1.0;
 
         m_leaderSnapshot = {};
         m_leaderSnapshotChanged = false;
@@ -1044,6 +1146,8 @@ void PartyDialogueService::Reset() noexcept
     m_leftWhileBusy = false;
     m_mirrorRequested = false;
     m_mirrorRequestAge = 0.0;
+    m_reportedSpeechcraft = UINT32_MAX;
+    m_speechcraftCooldown = 0.0;
 
     if (closeMirror)
         PartyDialogueMenu::Close();

@@ -59,6 +59,11 @@ struct PartyDialogueService
     void OnMirrorSkip() noexcept;
     void OnMirrorClosed() noexcept;
 
+    // Leader, from the GetActorValue condition hook: replaces the player's Speechcraft with the party's average while
+    // the game checks dialogue conditions with others taking part. The real skill is never changed. Safe from any
+    // thread.
+    void AdjustSpeechCheck(double& aValue) noexcept;
+
     // Member, when the player tries to talk to the NPC the leader is talking to. True if that brings the player
     // (back) into the conversation, false if they're too far away to take part.
     bool RequestJoin() noexcept;
@@ -77,6 +82,7 @@ struct PartyDialogueService
         uint64_t ForcedByLeader{};
         uint64_t MirrorOpens{};
         uint64_t MovieCallsCaptured{};
+        uint64_t SpeechChecksAveraged{};
         // How long the last and the longest vote took, from the leader's list showing to the pick.
         uint64_t LastVoteMs{};
         uint64_t LongestVoteMs{};
@@ -121,6 +127,8 @@ private:
     // Leader
     void UpdateLeader(double aDelta) noexcept;
     void UpdateParticipants(const Actor* apSpeaker) noexcept;
+    // Party members within kRange of apCenter, the local player first.
+    [[nodiscard]] Vector<uint32_t> FindPlayersInRange(const Actor* apCenter) const noexcept;
     void EndLeaderConversation() noexcept;
     [[nodiscard]] LeaderAction CheckVotesLocked() noexcept;
     [[nodiscard]] uint32_t PickTopicLocked() noexcept;
@@ -136,6 +144,7 @@ private:
     [[nodiscard]] bool TrackMirror() noexcept;
     void ApplyToMirror(bool aFull) noexcept;
     void SendVote(uint8_t aKind, uint32_t aSeq, uint32_t aValue) noexcept;
+    void ReportSpeechcraft(double aDelta) noexcept;
     [[nodiscard]] bool IsLocalPlayerBusy() const noexcept;
 
     void Reset() noexcept;
@@ -165,6 +174,12 @@ private:
     Clock::time_point m_listShownAt{};
     Vector<String> m_notices{};
     uint32_t m_speakerFormId{0};
+    // Members' Speechcraft (times 100) by player id, as they report it.
+    Map<uint32_t, uint32_t> m_speechcraft{};
+    // Outside a conversation: members near the leader, who take part in one that starts now. The first topic list is
+    // checked before the participants are known.
+    Vector<uint32_t> m_nearbyPlayers{};
+    double m_lastAverageLogged{-1.0};
     double m_participantsCooldown{0.0};
     // For the summary logged when a conversation ends.
     Clock::time_point m_conversationStartedAt{};
@@ -185,6 +200,9 @@ private:
     bool m_leftWhileBusy{false};
     double m_busyCooldown{0.0};
     bool m_busy{false};
+    // Speechcraft last reported, times 100.
+    uint32_t m_reportedSpeechcraft{UINT32_MAX};
+    double m_speechcraftCooldown{0.0};
     // Seconds since we asked the UI to open or close the menu, to retry or force it if nothing happens.
     double m_mirrorRequestAge{0.0};
 

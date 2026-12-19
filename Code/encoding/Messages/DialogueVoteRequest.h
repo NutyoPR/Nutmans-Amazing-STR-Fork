@@ -19,8 +19,10 @@ struct DialogueVoteRequest final : ClientMessage
         kLeave = 2,
         // Wants back in after leaving.
         kJoin = 3,
-        // Opens a conversation with NPC TopicIndex (server id) on the leader's game, see the client service.
+        // Opens a conversation with NPC Value (server id) on the leader's game, see the client service.
         kStartConversation = 4,
+        // The member's Speechcraft (Value, times 100), for the party's speech checks.
+        kSpeechcraft = 5,
 
         kCount
     };
@@ -38,6 +40,6 @@ struct DialogueVoteRequest final : ClientMessage
     Kind VoteKind{kTopic};
     // Turn (kTopic) or line (kSkip) the vote is for, so a late vote can't land on the next one.
     uint32_t Seq{};
-    // kTopic: the topic index the menu sent. kStartConversation: the NPC's server id.
+    // kTopic: the topic index the menu sent. kStartConversation: the NPC's server id. kSpeechcraft: the skill times 100.
     uint32_t Value{};
 };
