@@ -248,6 +248,7 @@ TEST_CASE("Encoding factory", "[encoding.factory]")
         snapshot.Participants = {1, 2, 3};
         snapshot.TopicVoters = {1, 3};
         snapshot.SkipVoters = {2};
+        snapshot.Notices = {"Nutyos picked \"Who are you?\" (1/3).", "Buttman wants to skip (1/3)."};
 
         DialogueSnapshotRequest request;
         request.Snapshot = snapshot;
@@ -265,6 +266,8 @@ TEST_CASE("Encoding factory", "[encoding.factory]")
 
         auto pRequest = CastUnique<DialogueSnapshotRequest>(std::move(pMessage));
         REQUIRE(*pRequest == request);
+        // Not compared by ==, so checked on their own.
+        REQUIRE(pRequest->Snapshot.Notices == snapshot.Notices);
 
         NotifyDialogueSnapshot notify;
         notify.PlayerId = 2;

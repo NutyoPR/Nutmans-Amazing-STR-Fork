@@ -64,6 +64,10 @@ void DialogueSnapshot::Serialize(TiltedPhoques::Buffer::Writer& aWriter) const n
     WriteIds(aWriter, Participants);
     WriteIds(aWriter, TopicVoters);
     WriteIds(aWriter, SkipVoters);
+
+    Serialization::WriteVarInt(aWriter, Notices.size());
+    for (const auto& cNotice : Notices)
+        Serialization::WriteString(aWriter, cNotice);
 }
 
 void DialogueSnapshot::Deserialize(TiltedPhoques::Buffer::Reader& aReader) noexcept
@@ -86,4 +90,8 @@ void DialogueSnapshot::Deserialize(TiltedPhoques::Buffer::Reader& aReader) noexc
     ReadIds(aReader, Participants);
     ReadIds(aReader, TopicVoters);
     ReadIds(aReader, SkipVoters);
+
+    Notices.resize(Serialization::ReadVarInt(aReader));
+    for (auto& notice : Notices)
+        notice = Serialization::ReadString(aReader);
 }

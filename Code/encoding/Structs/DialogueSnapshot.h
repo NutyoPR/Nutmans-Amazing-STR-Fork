@@ -69,4 +69,7 @@ struct DialogueSnapshot
     Vector<uint32_t> TopicVoters{};
     // Players who asked to skip the current line.
     Vector<uint32_t> SkipVoters{};
+    // Chat lines about the votes written since the last snapshot, the same for everyone taking part. Sent once, so
+    // not part of the state the comparison looks at.
+    Vector<String> Notices{};
 };
