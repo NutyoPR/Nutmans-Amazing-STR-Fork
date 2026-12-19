@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <atomic>
 
 struct World;
@@ -35,6 +36,10 @@ struct DialogueService
         kAllow,
         // The leader is in a conversation with this NPC.
         kLeaderIsTalking,
+        // An NPC tries to start a conversation (force-greet) with a member; only the leader is greeted.
+        kLeaderIsGreeted,
+
+        kCount
     };
 
     // Asked by the SetDialogueWithPlayer hook before a conversation with the local player starts. Safe from any thread.
@@ -71,8 +76,8 @@ private:
     std::atomic<bool> m_isPartyMember{false};
     // Local form id of the NPC the leader is talking to, 0 if none or not loaded here.
     std::atomic<uint32_t> m_leaderPartnerFormId{0};
-    // Tick of the last refusal reported, to throttle callers that retry every frame.
-    std::atomic<uint64_t> m_lastRefusalTick{0};
+    // Tick of the last refusal reported per verdict, to throttle callers that retry every frame.
+    std::array<std::atomic<uint64_t>, static_cast<size_t>(ConversationVerdict::kCount)> m_lastRefusalTicks{};
 
     // Leader: the NPC we last reported, by local form id.
     uint32_t m_ownPartnerFormId{0};

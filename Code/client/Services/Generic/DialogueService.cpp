@@ -73,17 +73,26 @@ DialogueService::ConversationVerdict DialogueService::CheckConversationStart(con
     if (IsLeaderTalkingTo(apSpeaker->formID))
         return ConversationVerdict::kLeaderIsTalking;
 
+    // NPCs walk up to and greet "the player" of the game that runs their AI. The leader claims ownership of the NPCs
+    // its game loads, so a force-greet normally plays out on the leader's game. This catches the rest: the leader
+    // isn't near yet, an actor the leader doesn't claim, or a script greeting on this game. The NPC keeps its greet
+    // pending, as when the game itself refuses one, and gets it once the leader's game owns it.
+    if (aForceGreet)
+        return ConversationVerdict::kLeaderIsGreeted;
+
     return ConversationVerdict::kAllow;
 }
 
 void DialogueService::OnConversationRefused(const Actor* apSpeaker, const ConversationVerdict aVerdict) noexcept
 {
-    if (!apSpeaker)
+    const size_t cIndex = static_cast<size_t>(aVerdict);
+    if (!apSpeaker || aVerdict == ConversationVerdict::kAllow || cIndex >= m_lastRefusalTicks.size())
         return;
 
+    auto& lastTick = m_lastRefusalTicks[cIndex];
     const uint64_t cNow = GetTickCount64();
-    uint64_t last = m_lastRefusalTick.load(std::memory_order_relaxed);
-    if (cNow - last < kRefusalReportIntervalMs || !m_lastRefusalTick.compare_exchange_strong(last, cNow, std::memory_order_relaxed))
+    uint64_t last = lastTick.load(std::memory_order_relaxed);
+    if (cNow - last < kRefusalReportIntervalMs || !lastTick.compare_exchange_strong(last, cNow, std::memory_order_relaxed))
         return;
 
     const uint32_t cFormId = apSpeaker->formID;
@@ -102,6 +111,10 @@ void DialogueService::ReportRefusal(const uint32_t aFormId, const ConversationVe
     case ConversationVerdict::kLeaderIsTalking:
         spdlog::info("[DialogueService] Refused a conversation with {:X}: the party leader is talking to them", aFormId);
         Utils::ShowHudMessage(fmt::format("The party leader is talking to {}.", pName).c_str());
+        break;
+    case ConversationVerdict::kLeaderIsGreeted:
+        // No notice: the member didn't ask for this conversation.
+        spdlog::info("[DialogueService] Refused a conversation {:X} started with this player: NPCs only greet the party leader", aFormId);
         break;
     default: break;
     }
