@@ -25,6 +25,9 @@ static_assert(offsetof(TESReactionForm, groupFormType) == 0x18);
 
 struct TESFaction : TESForm
 {
+    // DATA flag of the factions whose members run a shop (the record's "Vendor" box).
+    static constexpr uint32_t kVendorFlag = 0x4000;
+
     // Where the game sends the player's belongings when they are arrested by this faction.
     struct CrimeData
     {

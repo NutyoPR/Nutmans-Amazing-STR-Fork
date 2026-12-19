@@ -66,13 +66,13 @@ bool DialogueService::IsLeaderTalkingTo(const uint32_t aFormId) const noexcept
 
 DialogueService::ConversationVerdict DialogueService::CheckConversationStart(const Actor* apSpeaker, const bool aForceGreet) const noexcept
 {
-    // Solo players and the leader talk freely.
-    if (!apSpeaker || !IsPartyMember())
+    // Solo players and the leader talk freely, and everyone talks to shopkeepers on their own game.
+    if (!apSpeaker || !IsPartyMember() || apSpeaker->IsVendor())
         return ConversationVerdict::kAllow;
 
-    // Joining the leader's conversation would play its lines twice and split the dialogue state. A service topic the
-    // player picked in the party's conversation (a shop) is the exception: it has to open on this game.
-    if (IsLeaderTalkingTo(apSpeaker->formID) && !m_world.GetPartyDialogueService().IsServiceConversation(apSpeaker->formID))
+    // Joining the leader's conversation would play its lines twice and split the dialogue state. Members taking part
+    // already have it in the party's dialogue menu.
+    if (IsLeaderTalkingTo(apSpeaker->formID))
         return ConversationVerdict::kLeaderIsTalking;
 
     // NPCs walk up to and greet "the player" of the game that runs their AI. The leader claims ownership of the NPCs
@@ -111,11 +111,11 @@ void DialogueService::ReportRefusal(const uint32_t aFormId, const ConversationVe
     switch (aVerdict)
     {
     case ConversationVerdict::kLeaderIsTalking:
-        // Talking to the NPC is how a member gets (back) into the leader's conversation.
-        if (m_world.GetPartyDialogueService().RequestJoin())
+        // Members taking part have the party's dialogue menu up; this is someone who came too late or from too far.
+        if (m_world.GetPartyDialogueService().IsMirrorOpen())
             break;
         spdlog::info("[DialogueService] Refused a conversation with {:X}: the party leader is talking to them", aFormId);
-        Utils::ShowHudMessage(fmt::format("The party leader is talking to {}.", pName).c_str());
+        m_world.GetOverlayService().SendSystemMessage(fmt::format("The party leader is talking to {}.", pName));
         break;
     case ConversationVerdict::kLeaderIsGreeted:
         // No notice: the member didn't ask for this conversation.
@@ -211,8 +211,9 @@ uint32_t DialogueService::FindOwnConversationPartner() const noexcept
     // (1405ef4c0 in 1.7.104) and clears both when it ends (full reset, 1405ee910).
     if (const MenuTopicManager* pManager = MenuTopicManager::Get(); pManager && pManager->menuOpen && pManager->speaker)
     {
+        // Shopkeepers aren't shared: members stay free to talk to them meanwhile.
         if (const Actor* pSpeaker = Cast<Actor>(TESObjectREFR::GetByHandle(pManager->speaker.handle.iBits)))
-            return pSpeaker->formID;
+            return pSpeaker->IsVendor() ? 0 : pSpeaker->formID;
     }
 
     if (m_ownPartnerFormId != 0 && IsConversationSubMenuOpen())

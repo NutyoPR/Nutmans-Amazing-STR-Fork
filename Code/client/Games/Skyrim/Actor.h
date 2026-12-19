@@ -252,6 +252,8 @@ struct Actor : TESObjectREFR
     void StartCombat(Actor* apTarget) noexcept;
     void StopCombat() noexcept;
     [[nodiscard]] bool IsInFaction(TESFaction* apFaction) const noexcept;
+    // In a vendor faction, whether or not the shop is open right now.
+    [[nodiscard]] bool IsVendor() const noexcept;
     void SetCriticalStage(uint32_t aStage) noexcept;
     bool PlayIdle(TESIdleForm* apIdle) noexcept;
     void FixVampireLordModel() noexcept;
