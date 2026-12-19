@@ -56,6 +56,7 @@ private:
     void DrawSkillView();
     void DrawNetworkView();
     void DrawPartyView();
+    void DrawPartyDialogueView();
     void DrawActorValuesView();
     void DrawQuestDebugView();
     void DrawCellView();

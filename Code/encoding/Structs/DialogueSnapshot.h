@@ -1,0 +1,72 @@
+#pragma once
+
+#include <cstdint>
+
+using TiltedPhoques::String;
+using TiltedPhoques::Vector;
+
+/**
+ * @brief One option of the leader's dialogue menu, as the dialogue menu movie gets it.
+ */
+struct DialogueTopic
+{
+    bool operator==(const DialogueTopic& acRhs) const noexcept { return Text == acRhs.Text && Index == acRhs.Index && IsNew == acRhs.IsNew && Votes == acRhs.Votes && IsService == acRhs.IsService; }
+    bool operator!=(const DialogueTopic& acRhs) const noexcept { return !operator==(acRhs); }
+
+    void Serialize(TiltedPhoques::Buffer::Writer& aWriter) const noexcept;
+    void Deserialize(TiltedPhoques::Buffer::Reader& aReader) noexcept;
+
+    String Text{};
+    // The game's topic index, what TopicClicked sends back.
+    uint32_t Index{};
+    bool IsNew{};
+    // Players who voted for it this turn.
+    uint8_t Votes{};
+    // A shop, training or other service topic: not voted on, and played on the game of whoever picks it.
+    bool IsService{};
+};
+
+/**
+ * @brief The party leader's conversation as its dialogue menu shows it, plus the party's votes.
+ *
+ * Members draw their mirror of the leader's dialogue menu from it, so any snapshot is enough to catch up, which is
+ * what a player who arrives mid-conversation gets.
+ */
+struct DialogueSnapshot
+{
+    bool operator==(const DialogueSnapshot& acRhs) const noexcept
+    {
+        return InConversation == acRhs.InConversation && SpeakerId == acRhs.SpeakerId && SpeakerName == acRhs.SpeakerName && LineSeq == acRhs.LineSeq && Line == acRhs.Line &&
+               VoiceReady == acRhs.VoiceReady && TurnSeq == acRhs.TurnSeq && Topics == acRhs.Topics && SelectedIndex == acRhs.SelectedIndex && ListShown == acRhs.ListShown &&
+               HideExit == acRhs.HideExit && Participants == acRhs.Participants && TopicVoters == acRhs.TopicVoters && SkipVoters == acRhs.SkipVoters;
+    }
+    bool operator!=(const DialogueSnapshot& acRhs) const noexcept { return !operator==(acRhs); }
+
+    void Serialize(TiltedPhoques::Buffer::Writer& aWriter) const noexcept;
+    void Deserialize(TiltedPhoques::Buffer::Reader& aReader) noexcept;
+
+    bool InConversation{};
+    // Server id of the NPC, only meaningful when InConversation is set.
+    uint32_t SpeakerId{};
+    String SpeakerName{};
+    // Bumped for every line the NPC starts.
+    uint32_t LineSeq{};
+    // Subtitle of the current line, empty while none is shown.
+    String Line{};
+    // The movie's NotifyVoiceReady came for this line (it then accepts a skip).
+    bool VoiceReady{};
+    // Bumped for every new list of options.
+    uint32_t TurnSeq{};
+    Vector<DialogueTopic> Topics{};
+    // Option to select when the list shows, -1 for none.
+    int32_t SelectedIndex{-1};
+    // ShowDialogueList came for this turn.
+    bool ListShown{};
+    bool HideExit{};
+    // Players taking part (server player ids), the leader included.
+    Vector<uint32_t> Participants{};
+    // Players who voted for an option this turn.
+    Vector<uint32_t> TopicVoters{};
+    // Players who asked to skip the current line.
+    Vector<uint32_t> SkipVoters{};
+};

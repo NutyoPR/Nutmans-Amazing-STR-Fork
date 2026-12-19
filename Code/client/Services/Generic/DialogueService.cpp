@@ -1,6 +1,7 @@
 #include <Services/DialogueService.h>
 
 #include <Services/PartyService.h>
+#include <Services/PartyDialogueService.h>
 #include <Services/TransportService.h>
 
 #include <Events/UpdateEvent.h>
@@ -69,8 +70,9 @@ DialogueService::ConversationVerdict DialogueService::CheckConversationStart(con
     if (!apSpeaker || !IsPartyMember())
         return ConversationVerdict::kAllow;
 
-    // Joining the leader's conversation would play its lines twice and split the dialogue state.
-    if (IsLeaderTalkingTo(apSpeaker->formID))
+    // Joining the leader's conversation would play its lines twice and split the dialogue state. A service topic the
+    // player picked in the party's conversation (a shop) is the exception: it has to open on this game.
+    if (IsLeaderTalkingTo(apSpeaker->formID) && !m_world.GetPartyDialogueService().IsServiceConversation(apSpeaker->formID))
         return ConversationVerdict::kLeaderIsTalking;
 
     // NPCs walk up to and greet "the player" of the game that runs their AI. The leader claims ownership of the NPCs
@@ -109,6 +111,9 @@ void DialogueService::ReportRefusal(const uint32_t aFormId, const ConversationVe
     switch (aVerdict)
     {
     case ConversationVerdict::kLeaderIsTalking:
+        // Talking to the NPC is how a member gets (back) into the leader's conversation.
+        if (m_world.GetPartyDialogueService().RequestJoin())
+            break;
         spdlog::info("[DialogueService] Refused a conversation with {:X}: the party leader is talking to them", aFormId);
         Utils::ShowHudMessage(fmt::format("The party leader is talking to {}.", pName).c_str());
         break;

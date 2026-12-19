@@ -12,9 +12,16 @@ struct MenuTopicManager
         return menuOpen && acHandle && speaker.handle.iBits == acHandle.handle.iBits;
     }
 
+    // One topic of the dialogue menu. The menu's topicIndex counts these from the first one (the second if
+    // skipFirstOption), hidden ones included. Layout confirmed in 1.7.104 (the option iterator 1405ee620/1405ee6a0 and
+    // the menu's populate).
     struct DialogueOption
     {
-        const char* text;
+        const char* text;              // 0x00 BSString
+        uint8_t pad8[0x28 - 0x8];
+        struct TESQuest* parentQuest;  // 0x28
+        uint8_t pad30[0x4A - 0x30];
+        bool hidden;                   // 0x4A
     };
 
     uint8_t pad0[0x20];
@@ -24,7 +31,13 @@ struct MenuTopicManager
     BSPointerHandle<TESObjectREFR> speaker;
     uint8_t pad6C[0xB1 - 0x6C];
     bool menuOpen;
+    uint8_t padB2[0xB7 - 0xB2];
+    bool skipFirstOption; // 0xB7
 };
+
+static_assert(offsetof(MenuTopicManager::DialogueOption, parentQuest) == 0x28);
+static_assert(offsetof(MenuTopicManager::DialogueOption, hidden) == 0x4A);
+static_assert(offsetof(MenuTopicManager, skipFirstOption) == 0xB7);
 
 static_assert(offsetof(MenuTopicManager, pOptions) == 0x20);
 static_assert(offsetof(MenuTopicManager, speaker) == 0x68);

@@ -1,0 +1,244 @@
+#include <Interface/Menus/PartyDialogueMenu.h>
+
+#include <Interface/Menus/DialogueMenu.h>
+#include <Interface/UI.h>
+#include <Services/PartyDialogueService.h>
+#include <World.h>
+
+// Confirmed in the 1.7.104 executable with Ghidra; the IDs resolve in the 1.6.1170 Address Library too, where the
+// function bodies weren't compared.
+//
+// The game registers its dialogue menu with UI::Register (82086, 14116b200): (UI*, name, creator). The creator
+// (51520, 14092bbe0) builds the menu, sets menu flags 0x4400 (kUpdateUsesCursor | kDontHideCursorWhenTopmost; no
+// kPausesGame), input context 1 and depth 3, and loads the movie with BSScaleformManager::LoadMovie (82325, 14116fda0):
+// (manager [402775], menu, &menu->uiMovie, "DialogueMenu", scale mode 2, background alpha 0). LoadMovie loads
+// Interface/<name>.swf, creates the FxDelegate at IMenu+0x28, has it call Accept, and runs _root.InitExtensions, where
+// the movie registers its callbacks.
+//
+// Menus open and close through UIMessageQueue::AddMessage (13631, 1401b47f0): (queue [400445], &name, type, data).
+//
+// The game's IMenu vtable (241959, 141a9a1f0) is used for the base behaviour: [0] destructor (82314; flag 0 releases the
+// FxDelegate and the movie and frees nothing), [4] ProcessMessage (hands Scaleform input to the movie), [5]
+// AdvanceMovie, [7] PreDisplay, [8] RefreshPlatform; [2], [3] and [6] are shared empty functions.
+//
+// Accept gets the callback names as GFx GStrings: built with 82562 (140cfc860), released by dropping the reference at
+// (data & ~3) + 8 and, on the last one, freeing data & ~3 through the Scaleform heap (412058) at vtable +0x60, as
+// DialogueMenu::Accept does.
+namespace
+{
+using TRegister = void(UI* apUI, const char* apName, UI::TCreate* apCreate);
+using TLoadMovie = bool(void* apManager, IMenu* apMenu, void** appMovieView, const char* apName, uint32_t aScaleMode, float aBackgroundAlpha);
+using TAddMessage = void(void* apQueue, const BSFixedString* apMenu, uint32_t aType, void* apData);
+using TGStringCtor = void*(uintptr_t* apString, const char* apText);
+
+// The game's dialogue menu flags, as its creator sets them.
+constexpr uint32_t kMenuFlags = IMenu::kUpdateUsesCursor | IMenu::kDontHideCursorWhenTopmost;
+constexpr uint32_t kMenuModeContext = 1;
+
+PartyDialogueMenu* s_instance = nullptr;
+bool s_registered = false;
+
+const BSFixedString& GetMenuName() noexcept
+{
+    static const BSFixedString* s_name = new BSFixedString(PartyDialogueMenu::kName);
+    return *s_name;
+}
+
+void* const* GetGameMenuVtable() noexcept
+{
+    POINTER_SKYRIMSE(uintptr_t, s_vtable, 241959);
+    return reinterpret_cast<void* const*>(s_vtable.Get());
+}
+
+template <class TFunction> TFunction* GetBase(const size_t acSlot) noexcept
+{
+    return reinterpret_cast<TFunction*>(GetGameMenuVtable()[acSlot]);
+}
+
+void AddMessage(const uint32_t acType) noexcept
+{
+    POINTER_SKYRIMSE(void*, s_queue, 400445);
+    POINTER_SKYRIMSE(TAddMessage, s_addMessage, 13631);
+
+    if (void* pQueue = *s_queue.Get())
+        s_addMessage.Get()(pQueue, &GetMenuName(), acType, nullptr);
+}
+
+void ReleaseGString(const uintptr_t acString) noexcept
+{
+    using TFree = void(void* apHeap, void* apData);
+
+    POINTER_SKYRIMSE(void*, s_heap, 412058);
+
+    const uintptr_t cData = acString & ~static_cast<uintptr_t>(3);
+    if (!cData)
+        return;
+
+    auto* pRefCount = reinterpret_cast<volatile long*>(cData + 8);
+    if (InterlockedDecrement(pRefCount) != 0)
+        return;
+
+    void* pHeap = *s_heap.Get();
+    auto* pVtable = *reinterpret_cast<void***>(pHeap);
+    reinterpret_cast<TFree*>(pVtable[0x60 / sizeof(void*)])(pHeap, reinterpret_cast<void*>(cData));
+}
+
+void ProcessCallback(FxDelegateHandler::CallbackProcessor* apProcessor, const char* apName, FxDelegateHandler::CallbackFn* apCallback) noexcept
+{
+    POINTER_SKYRIMSE(TGStringCtor, s_gstringCtor, 82562);
+
+    uintptr_t name = 0;
+    s_gstringCtor.Get()(&name, apName);
+    apProcessor->Process(&name, apCallback);
+    ReleaseGString(name);
+}
+
+PartyDialogueService& GetService() noexcept
+{
+    return World::Get().GetPartyDialogueService();
+}
+
+void OnTopicClicked(const FxDelegateArgs* apArgs)
+{
+    if (!apArgs || apArgs->numArgs != 1 || !apArgs->pArgs || apArgs->pArgs[0].GetType() != GFxValue::kNumber)
+        return;
+
+    GetService().OnMirrorTopicClicked(static_cast<uint32_t>(apArgs->pArgs[0].value.number));
+}
+
+void OnSkipText(const FxDelegateArgs*)
+{
+    GetService().OnMirrorSkip();
+}
+
+void OnCloseMenu(const FxDelegateArgs*)
+{
+    GetService().OnMirrorClosed();
+}
+
+void OnFadeDone(const FxDelegateArgs*)
+{
+    // The movie fades out after CloseMenu, then asks to be taken down, as the game's dialogue menu does.
+    PartyDialogueMenu::Close();
+}
+} // namespace
+
+PartyDialogueMenu::PartyDialogueMenu() noexcept
+{
+    depthPriority = 3;
+    uiMenuFlags = kMenuFlags;
+    eInputContext = kMenuModeContext;
+}
+
+PartyDialogueMenu::~PartyDialogueMenu()
+{
+    if (s_instance == this)
+        s_instance = nullptr;
+
+    // Releases the movie and the FxDelegate. Nothing else here: the UI can release menus at exit, after STR's World
+    // is gone, so PartyDialogueService watches Get() instead of being told.
+    using TDestructor = void*(IMenu*, uint64_t);
+    GetBase<TDestructor>(0)(this, 0);
+}
+
+IMenu* PartyDialogueMenu::Create(UIMessage*)
+{
+    POINTER_SKYRIMSE(void*, s_manager, 402775);
+    POINTER_SKYRIMSE(TLoadMovie, s_loadMovie, 82325);
+
+    auto* pMenu = new PartyDialogueMenu();
+    if (!s_loadMovie.Get()(*s_manager.Get(), pMenu, &pMenu->uiMovie, "DialogueMenu", 2, 0.f))
+        spdlog::error("[PartyDialogue] Couldn't load Interface/DialogueMenu.swf for the party dialogue menu");
+
+    s_instance = pMenu;
+    return pMenu;
+}
+
+void PartyDialogueMenu::Register() noexcept
+{
+    if (s_registered)
+        return;
+
+    UI* pUI = UI::Get();
+    if (!pUI)
+        return;
+
+    POINTER_SKYRIMSE(TRegister, s_register, 82086);
+    s_register.Get()(pUI, kName, &PartyDialogueMenu::Create);
+    s_registered = true;
+    spdlog::info("[PartyDialogue] Registered {}", kName);
+}
+
+bool PartyDialogueMenu::IsRegistered() noexcept
+{
+    return s_registered;
+}
+
+void PartyDialogueMenu::Open() noexcept
+{
+    if (s_registered)
+        AddMessage(UIMessage::kShow);
+}
+
+void PartyDialogueMenu::Close() noexcept
+{
+    if (s_registered)
+        AddMessage(UIMessage::kHide);
+}
+
+PartyDialogueMenu* PartyDialogueMenu::Get() noexcept
+{
+    return s_instance;
+}
+
+void PartyDialogueMenu::Invoke(const char* apMethod, const GFxValue* apArgs, const uint32_t aCount) noexcept
+{
+    DialogueMenu::InvokeMovie(uiMovie, apMethod, apArgs, aCount);
+}
+
+void PartyDialogueMenu::Accept(CallbackProcessor* apProcessor)
+{
+    POINTER_SKYRIMSE(FxDelegateHandler::CallbackFn, s_playSound, 52934);
+
+    ProcessCallback(apProcessor, "SkipText", &OnSkipText);
+    ProcessCallback(apProcessor, "TopicClicked", &OnTopicClicked);
+    ProcessCallback(apProcessor, "FadeDone", &OnFadeDone);
+    ProcessCallback(apProcessor, "CloseMenu", &OnCloseMenu);
+    // The game's own: plays the named UI sound, reads nothing but its one argument (140991e00).
+    ProcessCallback(apProcessor, "PlaySound", s_playSound.Get());
+}
+
+void PartyDialogueMenu::PostCreate()
+{
+    GetBase<void(IMenu*)>(2)(this);
+}
+
+void PartyDialogueMenu::Unk_03()
+{
+    GetBase<void(IMenu*)>(3)(this);
+}
+
+UI_MESSAGE_RESULTS PartyDialogueMenu::ProcessMessage(UIMessage& aMessage)
+{
+    return GetBase<UI_MESSAGE_RESULTS(IMenu*, UIMessage&)>(4)(this, aMessage);
+}
+
+void PartyDialogueMenu::AdvanceMovie(const float aInterval, const uint32_t aCurrentTime)
+{
+    GetBase<void(IMenu*, float, uint32_t)>(5)(this, aInterval, aCurrentTime);
+}
+
+void PartyDialogueMenu::PostDisplay()
+{
+    GetBase<void(IMenu*)>(6)(this);
+}
+
+void PartyDialogueMenu::PreDisplay()
+{
+    GetBase<void(IMenu*)>(7)(this);
+}
+
+void PartyDialogueMenu::RefreshPlatform()
+{
+    GetBase<void(IMenu*)>(8)(this);
+}
