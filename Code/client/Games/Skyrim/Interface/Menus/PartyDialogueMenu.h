@@ -22,6 +22,9 @@ struct PartyDialogueMenu final : IMenu
     static void Close() noexcept;
     // The open instance, if any. Main thread only.
     [[nodiscard]] static PartyDialogueMenu* Get() noexcept;
+    // Tells the player's controls the party dialogue menu opened or closed, as the game's own dialogue menu does. Main
+    // thread, once per opening and once per closing.
+    static void NotifyPlayerControls(bool aOpening) noexcept;
 
     // Calls a method of this menu's movie, see GameDialogueMenu::InvokeMovie.
     void Invoke(const char* apMethod, const GFxValue* apArgs = nullptr, uint32_t aCount = 0) noexcept;

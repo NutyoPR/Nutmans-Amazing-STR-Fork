@@ -28,6 +28,13 @@
 // code 9, Tab, whatever key the control map binds to it. DialogueMenu.as closes on Tab (handleInput -> onCancelPress
 // -> StartHideMenu -> CloseMenu).
 //
+// The player's controls look for the game's dialogue menu by name: PlayerControls' MenuOpenCloseEvent handler (42339,
+// 1407ad900 + 0x590 = 1407ade90; the sink is PlayerControls + 0x8, singleton 400864) reacts to "Dialogue Menu" opening
+// by saving and narrowing the controls (control map 140cefb30, 140cefaa0 with 0x800) and setting PlayerControls +0x1d8
+// unless a gamepad is in use; closing restores the controls and clears the flag. While the flag is set, PlayerControls'
+// input handler (42338, 1407ad900) turns the camera when the menu cursor is near an edge of the screen. The handler reads
+// the event's menu name (+0x0, compared with the interned "Dialogue Menu") and whether it opens (+0x8), nothing else.
+//
 // Accept gets the callback names as GFx GStrings: built with 82562 (140cfc860), released by dropping the reference at
 // (data & ~3) + 8 and, on the last one, freeing data & ~3 through the Scaleform heap (412058) at vtable +0x60, as
 // GameDialogueMenu::Accept does.
@@ -41,6 +48,15 @@ using TGStringCtor = void*(uintptr_t* apString, const char* apText);
 // The game's dialogue menu flags, as its creator sets them.
 constexpr uint32_t kMenuFlags = IMenu::kUpdateUsesCursor | IMenu::kDontHideCursorWhenTopmost;
 constexpr uint32_t kMenuModeContext = 1;
+
+// What PlayerControls' MenuOpenCloseEvent handler reads.
+struct MenuOpenCloseEventData
+{
+    BSFixedString MenuName;
+    bool Opening;
+};
+
+using TMenuOpenCloseHandler = uint32_t(void* apSink, const MenuOpenCloseEventData* apEvent, void* apSource);
 
 PartyDialogueMenu* s_instance = nullptr;
 bool s_registered = false;
@@ -186,6 +202,19 @@ IMenu* PartyDialogueMenu::Create(UIMessage*)
 
     s_instance = pMenu;
     return pMenu;
+}
+
+void PartyDialogueMenu::NotifyPlayerControls(const bool aOpening) noexcept
+{
+    POINTER_SKYRIMSE(uint8_t*, s_playerControls, 400864);
+    POINTER_SKYRIMSE(TMenuOpenCloseHandler, s_handler, 42339);
+
+    uint8_t* pControls = *s_playerControls.Get();
+    if (!pControls)
+        return;
+
+    const MenuOpenCloseEventData cEvent{BSFixedString("Dialogue Menu"), aOpening};
+    s_handler.Get()(pControls + 0x8, &cEvent, nullptr);
 }
 
 void PartyDialogueMenu::Register() noexcept

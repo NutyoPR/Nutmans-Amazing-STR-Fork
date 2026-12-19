@@ -25,18 +25,18 @@ struct Actor;
  * PartyDialogueMenu, a copy of the dialogue menu, and their clicks come back to the leader as votes:
  *
  * - Topics: the conversation waits until everyone taking part has picked one, then plays a pick chosen at random,
- *   weighted by votes. With only one topic there's nothing to wait for.
+ *   weighted by votes. A single topic is voted on too, so everyone sees what plays.
  * - Lines: a line is skipped once everyone taking part has asked to skip it.
- * - The leader can go ahead without the others by clicking again while waiting, once kForceDelay has passed.
- * - Shop, training and other service topics aren't voted on: the leader plays them, members can't pick them.
+ * - The leader's click is a vote like anyone's: the leader never goes ahead without the others.
  * - Who picked what goes to STR's chat. The leader writes the lines and sends them in the snapshot, so everyone taking
  *   part reads the same thing, and the menus look the same on every game.
  *
  * Vendors are left out completely: talking to someone in a vendor faction is a normal conversation on each game.
  *
- * A member who starts a conversation of their own keeps it if it only offers service and small-talk topics. If it
- * offers a story topic, it moves to the leader's game, which opens it with the NPC, and everyone in range joins. See
- * ClassifyQuest in the .cpp for what counts as story.
+ * A member who talks to an NPC (not a vendor) with the leader within kRange of them doesn't open a conversation of their
+ * own: the leader's game opens it, and everyone in range joins (DialogueService's kMovedToLeader). Without the leader
+ * nearby the member keeps their own conversation if it only offers small talk; if it offers a story topic (ClassifyQuest
+ * in the .cpp), the member is told the leader needs to be there.
  *
  * Taking part means being within kRange of the NPC: in the same worldspace outdoors, or in the same cell and on about
  * the same floor indoors. Once in, a member stays in until the conversation ends or they leave the party: they can't
@@ -57,9 +57,6 @@ struct PartyDialogueService
     static constexpr float kRange = 1024.f;
     // Indoors, how far above or below the NPC they may be (a cell can span several floors).
     static constexpr float kInteriorHeightLimit = 384.f;
-    // How long the leader's click is held before another click goes ahead without the others. Keeps a double click
-    // from skipping the vote.
-    static constexpr double kForceDelay = 2.0;
 
     // From the DialogueMenu hooks, for every call the game makes into its dialogue menu's movie. Safe from any thread.
     void OnDialogueMenuCall(const char* apMethod, const GFxValue* apArgs, uint32_t aCount) noexcept;
@@ -91,15 +88,10 @@ struct PartyDialogueService
         uint64_t SkipsPlayed{};
         // The game filled the topic list again with the same options; the turn and its votes were kept.
         uint64_t RepeatedTopicLists{};
-        // The leader went ahead without everyone's vote.
-        uint64_t ForcedPicks{};
-        uint64_t ForcedSkips{};
         uint64_t MirrorOpens{};
         uint64_t MovieCallsCaptured{};
         uint64_t SpeechChecksAveraged{};
         uint64_t ConversationsMovedToLeader{};
-        // Member clicks on a service topic, which only the leader can pick.
-        uint64_t ServiceTopicsRefused{};
         // How long the last and the longest vote took, from the leader's list showing to the pick.
         uint64_t LastVoteMs{};
         uint64_t LongestVoteMs{};
@@ -126,6 +118,11 @@ struct PartyDialogueService
     // What the leader's client last sent, or what a member's last got.
     [[nodiscard]] DialogueSnapshot GetSnapshot() const noexcept;
     [[nodiscard]] bool IsMirrorOpen() const noexcept;
+    // Member: whether a conversation the player starts with apNpc should open on the leader's game instead (the leader is
+    // within kRange of them, and the server knows them). Main thread.
+    [[nodiscard]] bool CanMoveToLeader(const Actor* apNpc) const noexcept;
+    // Member: asks the leader's game to open the conversation with apNpc (after CanMoveToLeader). Main thread.
+    void MoveToLeader(const Actor* apNpc) noexcept;
     [[nodiscard]] const char* GetRoleName() const noexcept;
     // Writes the whole state to the log, for bug reports.
     void LogState() const noexcept;
@@ -176,8 +173,8 @@ private:
     void EndLeaderConversation() noexcept;
     void HandleStartRequest(const StartRequest& acRequest) noexcept;
     [[nodiscard]] LeaderAction CheckVotesLocked() noexcept;
-    // Picks from the votes and writes the result to the chat lines. aForced: the leader went ahead without everyone.
-    [[nodiscard]] uint32_t PickTopicLocked(bool aForced) noexcept;
+    // Picks from the votes, and writes a split vote's result to the chat lines.
+    [[nodiscard]] uint32_t PickTopicLocked() noexcept;
     [[nodiscard]] bool HasEveryoneVotedLocked(const Vector<uint32_t>& acVoters) const noexcept;
     void RecordVoteTimeLocked() noexcept;
     void RefreshVoteListsLocked() noexcept;
@@ -185,8 +182,8 @@ private:
     void NoticeLocked(String aText) noexcept;
     // Ends the turn: votes that come in for it now are stale.
     void CloseTurnLocked() noexcept;
-    // Whether a click may go ahead without the others yet, see kForceDelay.
-    [[nodiscard]] bool CanForceLocked() const noexcept;
+    // The names of the players taking part who aren't in acVoters, for "waiting for ..." chat lines.
+    [[nodiscard]] String MissingNamesLocked(const Vector<uint32_t>& acVoters) const noexcept;
 
     // Member
     void UpdateMember(double aDelta) noexcept;
@@ -197,6 +194,8 @@ private:
     void ReportSpeechcraft(double aDelta) noexcept;
     // Moves the player's own conversation to the leader's game if it offers a story topic.
     void CheckLocalConversation() noexcept;
+    // The leader's character, as this game shows it, within kRange of apNpc.
+    [[nodiscard]] bool IsLeaderNear(const Actor* apNpc) const noexcept;
     void UpdateOwnConversation() noexcept;
     // Writes lines to STR's chat.
     void PostToChat(const Vector<String>& acLines) noexcept;
@@ -240,13 +239,12 @@ private:
     // Topic index each player picked this turn, by player id.
     Map<uint32_t, uint32_t> m_topicVotes{};
     TiltedPhoques::Set<uint32_t> m_skipVotes{};
-    // The leader clicked and the click is held for the vote, since m_holdStartedAt.
+    // The leader clicked and the click is held for the vote.
     bool m_leaderHoldsTopic{false};
     bool m_leaderHoldsSkip{false};
-    Clock::time_point m_holdStartedAt{};
     // A topic of this turn was played; the turn stays closed until the next list of topics.
     bool m_turnClosed{false};
-    // The held click needs the menu to accept another one, so the leader can go ahead.
+    // The held click needs the menu to accept another one (the leader may change their pick).
     bool m_allowClick{false};
     LeaderAction m_pendingAction{};
     Clock::time_point m_listShownAt{};
@@ -282,6 +280,10 @@ private:
     bool m_checkLocalConversation{false};
     // The own conversation already moved to the leader, so it isn't sent twice.
     uint32_t m_routedFormId{0};
+    // A conversation the player asked the leader's game to open (MoveToLeader), and when: if the menu doesn't open in
+    // time, the player is told.
+    uint32_t m_moveRequestFormId{0};
+    Clock::time_point m_moveRequestedAt{};
     // Votes sent and not yet seen in a snapshot: (turn or line, when).
     std::optional<std::pair<uint32_t, Clock::time_point>> m_topicVoteSent{};
     std::optional<std::pair<uint32_t, Clock::time_point>> m_skipVoteSent{};

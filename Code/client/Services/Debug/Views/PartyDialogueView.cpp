@@ -72,7 +72,7 @@ void DebugService::DrawPartyDialogueView()
                     ImGui::TableNextColumn();
                     ImGui::Text("%u", cTopic.Votes);
                     ImGui::TableNextColumn();
-                    ImGui::Text("%s%s", cTopic.IsService ? "service" : "vote", cTopic.IsNew ? ", new" : "");
+                    ImGui::Text("%u votes%s", cTopic.Votes, cTopic.IsNew ? ", new" : "");
                 }
                 ImGui::EndTable();
             }
@@ -81,12 +81,10 @@ void DebugService::DrawPartyDialogueView()
 
     if (ImGui::CollapsingHeader("Counters", ImGuiTreeNodeFlags_DefaultOpen))
     {
-        ImGui::Text(
-            "Topics played %llu (split %llu), lines skipped %llu, leader went ahead %llu picks, %llu skips", cStats.TopicsPlayed, cStats.SplitPicks, cStats.SkipsPlayed,
-            cStats.ForcedPicks, cStats.ForcedSkips);
+        ImGui::Text("Topics played %llu (split %llu), lines skipped %llu", cStats.TopicsPlayed, cStats.SplitPicks, cStats.SkipsPlayed);
         ImGui::Text("Votes sent %llu, received %llu, stale %llu", cStats.VotesSent, cStats.VotesReceived, cStats.StaleVotes);
         ImGui::Text("Snapshots sent %llu, received %llu", cStats.SnapshotsSent, cStats.SnapshotsReceived);
-        ImGui::Text("Conversations moved to the leader %llu, service topic clicks refused %llu", cStats.ConversationsMovedToLeader, cStats.ServiceTopicsRefused);
+        ImGui::Text("Conversations moved to the leader %llu", cStats.ConversationsMovedToLeader);
         ImGui::Text("Speech checks averaged %llu, party menu opened %llu", cStats.SpeechChecksAveraged, cStats.MirrorOpens);
         ImGui::Text("Last vote %llu ms, longest %llu ms", cStats.LastVoteMs, cStats.LongestVoteMs);
     }

@@ -38,6 +38,8 @@ struct DialogueService
         kLeaderIsTalking,
         // An NPC tries to start a conversation (force-greet) with a member; only the leader is greeted.
         kLeaderIsGreeted,
+        // A member talks to an NPC with the leader nearby: the leader's game opens the conversation for the party.
+        kMovedToLeader,
 
         kCount
     };
