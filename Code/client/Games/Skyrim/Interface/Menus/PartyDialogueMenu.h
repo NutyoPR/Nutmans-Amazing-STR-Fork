@@ -23,7 +23,7 @@ struct PartyDialogueMenu final : IMenu
     // The open instance, if any. Main thread only.
     [[nodiscard]] static PartyDialogueMenu* Get() noexcept;
 
-    // Calls a method of this menu's movie, see DialogueMenu::InvokeMovie.
+    // Calls a method of this menu's movie, see GameDialogueMenu::InvokeMovie.
     void Invoke(const char* apMethod, const GFxValue* apArgs = nullptr, uint32_t aCount = 0) noexcept;
 
     ~PartyDialogueMenu() override;

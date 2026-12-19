@@ -298,7 +298,7 @@ void PartyDialogueService::OnDialogueMenuCall(const char* apMethod, const GFxVal
     // A member's own conversation: its topics are checked on the next update.
     if (m_role == Role::kMember)
     {
-        if (std::strcmp(apMethod, DialogueMenu::kPopulateDialogueList) == 0)
+        if (std::strcmp(apMethod, GameDialogueMenu::kPopulateDialogueList) == 0)
             m_checkLocalConversation = true;
         return;
     }
@@ -309,11 +309,11 @@ void PartyDialogueService::OnDialogueMenuCall(const char* apMethod, const GFxVal
     ++m_stats.MovieCallsCaptured;
     auto& snapshot = m_snapshot;
 
-    if (std::strcmp(apMethod, DialogueMenu::kSetSpeakerName) == 0)
+    if (std::strcmp(apMethod, GameDialogueMenu::kSetSpeakerName) == 0)
     {
         snapshot.SpeakerName = aCount >= 1 ? ReadString(apArgs[0]) : String();
     }
-    else if (std::strcmp(apMethod, DialogueMenu::kShowDialogueText) == 0)
+    else if (std::strcmp(apMethod, GameDialogueMenu::kShowDialogueText) == 0)
     {
         snapshot.Line = aCount >= 1 ? ReadString(apArgs[0]) : String();
         snapshot.VoiceReady = false;
@@ -321,11 +321,11 @@ void PartyDialogueService::OnDialogueMenuCall(const char* apMethod, const GFxVal
         m_skipVotes.clear();
         m_leaderHoldsSkip = false;
     }
-    else if (std::strcmp(apMethod, DialogueMenu::kHideDialogueText) == 0)
+    else if (std::strcmp(apMethod, GameDialogueMenu::kHideDialogueText) == 0)
     {
         snapshot.Line.clear();
     }
-    else if (std::strcmp(apMethod, DialogueMenu::kPopulateDialogueList) == 0)
+    else if (std::strcmp(apMethod, GameDialogueMenu::kPopulateDialogueList) == 0)
     {
         // (text, isNew, topicIndex) per topic, then the topic to select or -1, as DialogueMenu.as reads them.
         snapshot.Topics.clear();
@@ -353,14 +353,14 @@ void PartyDialogueService::OnDialogueMenuCall(const char* apMethod, const GFxVal
         m_leaderHoldsTopic = false;
         spdlog::debug("[PartyDialogue] Turn {}: {} topics", snapshot.TurnSeq, snapshot.Topics.size());
     }
-    else if (std::strcmp(apMethod, DialogueMenu::kShowDialogueList) == 0)
+    else if (std::strcmp(apMethod, GameDialogueMenu::kShowDialogueList) == 0)
     {
         if (!snapshot.ListShown)
             m_listShownAt = Clock::now();
         snapshot.ListShown = true;
         snapshot.HideExit = aCount >= 2 && ReadBool(apArgs[1]);
     }
-    else if (std::strcmp(apMethod, DialogueMenu::kNotifyVoiceReady) == 0)
+    else if (std::strcmp(apMethod, GameDialogueMenu::kNotifyVoiceReady) == 0)
     {
         snapshot.VoiceReady = true;
     }
@@ -540,7 +540,7 @@ void PartyDialogueService::UpdateLeader(const double aDelta) noexcept
     if (start)
         HandleStartRequest(*start);
 
-    const Actor* pSpeaker = DialogueMenu::IsOpen() ? FindConversationSpeaker() : nullptr;
+    const Actor* pSpeaker = GameDialogueMenu::IsOpen() ? FindConversationSpeaker() : nullptr;
 
     bool inConversation;
     {
@@ -619,18 +619,18 @@ void PartyDialogueService::UpdateLeader(const double aDelta) noexcept
     {
     case LeaderAction::kPlayTopic:
         spdlog::info("[PartyDialogue] Playing topic {}", action.TopicIndex);
-        if (!DialogueMenu::PlayTopic(action.TopicIndex))
+        if (!GameDialogueMenu::PlayTopic(action.TopicIndex))
             spdlog::warn("[PartyDialogue] Couldn't play topic {}: the dialogue menu is gone", action.TopicIndex);
         break;
     case LeaderAction::kSkip:
         spdlog::info("[PartyDialogue] Skipping the line, everyone asked");
-        DialogueMenu::PlaySkip();
+        GameDialogueMenu::PlaySkip();
         break;
     default: break;
     }
 
     if (allowClick)
-        DialogueMenu::AllowClick();
+        GameDialogueMenu::AllowClick();
 
     for (const auto& cNotice : notices)
         Utils::ShowHudMessage(cNotice);
@@ -738,7 +738,7 @@ void PartyDialogueService::HandleStartRequest(const StartRequest& acRequest) noe
     const char* pNpcName = GetName(pNpc);
 
     const char* pReason = nullptr;
-    if (DialogueMenu::IsOpen())
+    if (GameDialogueMenu::IsOpen())
         pReason = "already in a conversation";
     else if (IsLocalPlayerBusy())
         pReason = "busy in a menu";
@@ -996,7 +996,7 @@ void PartyDialogueService::UpdateMember(const double aDelta) noexcept
             m_closingMirror = true;
             m_mirrorRequestAge = 0.0;
             if (auto* pMenu = PartyDialogueMenu::Get())
-                pMenu->Invoke(DialogueMenu::kStartHideMenu);
+                pMenu->Invoke(GameDialogueMenu::kStartHideMenu);
             spdlog::info("[PartyDialogue] Closing the party dialogue menu ({})", snapshot.InConversation ? "not taking part" : "the conversation ended");
         }
         else if (m_mirrorRequestAge > kMirrorRequestTimeout)
@@ -1036,7 +1036,7 @@ void PartyDialogueService::ApplyToMirror(const bool aFull) noexcept
     if (aFull || snapshot.SpeakerName != cShown.SpeakerName)
     {
         const GFxValue cName = MakeString(snapshot.SpeakerName);
-        invoke(DialogueMenu::kSetSpeakerName, &cName, 1);
+        invoke(GameDialogueMenu::kSetSpeakerName, &cName, 1);
     }
 
     const bool cNewTurn = aFull || snapshot.TurnSeq != cShown.TurnSeq;
@@ -1057,13 +1057,13 @@ void PartyDialogueService::ApplyToMirror(const bool aFull) noexcept
             args.push_back(MakeNumber(snapshot.Topics[i].Index));
         }
         args.push_back(MakeNumber(snapshot.SelectedIndex));
-        invoke(DialogueMenu::kPopulateDialogueList, args.data(), static_cast<uint32_t>(args.size()));
+        invoke(GameDialogueMenu::kPopulateDialogueList, args.data(), static_cast<uint32_t>(args.size()));
     }
 
     if (snapshot.ListShown && (cNewTurn || !cShown.ListShown))
     {
         const GFxValue cArgs[] = {MakeBool(true), MakeBool(snapshot.HideExit)};
-        invoke(DialogueMenu::kShowDialogueList, cArgs, 2);
+        invoke(GameDialogueMenu::kShowDialogueList, cArgs, 2);
     }
 
     const bool cNewLine = aFull || snapshot.LineSeq != cShown.LineSeq;
@@ -1071,19 +1071,19 @@ void PartyDialogueService::ApplyToMirror(const bool aFull) noexcept
     {
         if (snapshot.Line.empty())
         {
-            invoke(DialogueMenu::kHideDialogueText);
+            invoke(GameDialogueMenu::kHideDialogueText);
         }
         else
         {
             const String cText = snapshot.SkipVoters.empty() ? snapshot.Line : String(fmt::format("{}  (skip {}/{})", snapshot.Line, snapshot.SkipVoters.size(), snapshot.Participants.size()).c_str());
             const GFxValue cLine = MakeString(cText);
-            invoke(DialogueMenu::kShowDialogueText, &cLine, 1);
+            invoke(GameDialogueMenu::kShowDialogueText, &cLine, 1);
         }
     }
 
     // Lets the player click to skip, unless they already did for this line.
     if (snapshot.VoiceReady && (cNewLine || !cShown.VoiceReady) && !Contains(snapshot.SkipVoters, cLocalId))
-        invoke(DialogueMenu::kNotifyVoiceReady);
+        invoke(GameDialogueMenu::kNotifyVoiceReady);
 
     {
         std::scoped_lock lock(m_mutex);
@@ -1341,8 +1341,8 @@ void PartyDialogueService::CheckLocalConversation() noexcept
     Utils::ShowHudMessage(leaderInRange ? "The party leader takes this conversation." : "The party leader needs to be here to talk about this.");
 
     // Closes the menu the way the player would (Tab): it fades, then the game's CloseMenu ends the conversation.
-    if (const IMenu* pMenu = DialogueMenu::Get())
-        DialogueMenu::InvokeMovie(pMenu->uiMovie, DialogueMenu::kStartHideMenu, nullptr, 0);
+    if (const IMenu* pMenu = GameDialogueMenu::Get())
+        GameDialogueMenu::InvokeMovie(pMenu->uiMovie, GameDialogueMenu::kStartHideMenu, nullptr, 0);
 }
 
 void PartyDialogueService::UpdateServiceConversation(const double aDelta) noexcept

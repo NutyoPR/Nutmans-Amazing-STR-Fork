@@ -23,7 +23,7 @@
 //
 // Accept gets the callback names as GFx GStrings: built with 82562 (140cfc860), released by dropping the reference at
 // (data & ~3) + 8 and, on the last one, freeing data & ~3 through the Scaleform heap (412058) at vtable +0x60, as
-// DialogueMenu::Accept does.
+// GameDialogueMenu::Accept does.
 namespace
 {
 using TRegister = void(UI* apUI, const char* apName, UI::TCreate* apCreate);
@@ -193,7 +193,7 @@ PartyDialogueMenu* PartyDialogueMenu::Get() noexcept
 
 void PartyDialogueMenu::Invoke(const char* apMethod, const GFxValue* apArgs, const uint32_t aCount) noexcept
 {
-    DialogueMenu::InvokeMovie(uiMovie, apMethod, apArgs, aCount);
+    GameDialogueMenu::InvokeMovie(uiMovie, apMethod, apArgs, aCount);
 }
 
 void PartyDialogueMenu::Accept(CallbackProcessor* apProcessor)
