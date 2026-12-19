@@ -1,6 +1,7 @@
 #include <Services/DialogueService.h>
 
 #include <Services/PartyService.h>
+#include <Services/PartyDialogueService.h>
 #include <Services/TransportService.h>
 
 #include <Events/UpdateEvent.h>
@@ -109,6 +110,9 @@ void DialogueService::ReportRefusal(const uint32_t aFormId, const ConversationVe
     switch (aVerdict)
     {
     case ConversationVerdict::kLeaderIsTalking:
+        // Talking to the NPC is how a member gets (back) into the leader's conversation.
+        if (m_world.GetPartyDialogueService().RequestJoin())
+            break;
         spdlog::info("[DialogueService] Refused a conversation with {:X}: the party leader is talking to them", aFormId);
         Utils::ShowHudMessage(fmt::format("The party leader is talking to {}.", pName).c_str());
         break;

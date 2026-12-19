@@ -1,0 +1,1050 @@
+#include <Services/PartyDialogueService.h>
+
+#include <Services/PartyService.h>
+#include <Services/TransportService.h>
+
+#include <Events/UpdateEvent.h>
+#include <Events/DisconnectedEvent.h>
+#include <Events/PartyLeftEvent.h>
+
+#include <Messages/DialogueSnapshotRequest.h>
+#include <Messages/NotifyDialogueSnapshot.h>
+#include <Messages/DialogueVoteRequest.h>
+#include <Messages/NotifyDialogueVote.h>
+
+#include <Actor.h>
+#include <Forms/TESObjectCELL.h>
+#include <Games/Misc/MenuTopicManager.h>
+#include <Interface/IMenu.h>
+#include <Interface/Menus/DialogueMenu.h>
+#include <Interface/Menus/PartyDialogueMenu.h>
+#include <Interface/UI.h>
+#include <World.h>
+
+namespace
+{
+constexpr double kParticipantsInterval = 0.5;
+constexpr double kBusyInterval = 0.5;
+// How long the UI gets to open or take down the menu before we ask again or force it.
+constexpr double kMirrorRequestTimeout = 2.0;
+
+// Menus of the member's own that keep them out of the leader's conversation while open. All of them are in the
+// game's string table under these names.
+constexpr const char* kBusyMenus[] = {"Dialogue Menu",  "BarterMenu", "GiftMenu",    "Training Menu", "ContainerMenu",   "InventoryMenu", "MagicMenu",
+                                      "Lockpicking Menu", "Book Menu", "Journal Menu", "MapMenu",       "Console",         "Loading Menu",  "Sleep/Wait Menu",
+                                      "Crafting Menu",  "TweenMenu",  "StatsMenu",   "FavoritesMenu", "LevelUp Menu",    "RaceSex Menu",  "MessageBoxMenu"};
+
+String ReadString(const GFxValue& acValue) noexcept
+{
+    if (acValue.GetType() != GFxValue::kString)
+        return {};
+
+    const char* pText = acValue.GetString();
+    return pText ? String(pText) : String();
+}
+
+double ReadNumber(const GFxValue& acValue) noexcept
+{
+    return acValue.GetType() == GFxValue::kNumber ? acValue.value.number : 0.0;
+}
+
+bool ReadBool(const GFxValue& acValue) noexcept
+{
+    if (acValue.GetType() == GFxValue::kBoolean)
+        return acValue.value.boolean;
+
+    return ReadNumber(acValue) != 0.0;
+}
+
+GFxValue MakeString(const String& acText) noexcept
+{
+    GFxValue value{};
+    value.type = GFxValue::kString;
+    value.value.pString = acText.c_str();
+    return value;
+}
+
+GFxValue MakeNumber(const double acNumber) noexcept
+{
+    GFxValue value{};
+    value.type = GFxValue::kNumber;
+    value.value.number = acNumber;
+    return value;
+}
+
+GFxValue MakeBool(const bool acBool) noexcept
+{
+    GFxValue value{};
+    value.type = GFxValue::kBoolean;
+    value.value.boolean = acBool;
+    return value;
+}
+
+bool Contains(const Vector<uint32_t>& acIds, const uint32_t acId) noexcept
+{
+    return std::find(acIds.begin(), acIds.end(), acId) != acIds.end();
+}
+
+uint64_t ElapsedMs(const std::chrono::steady_clock::time_point acSince) noexcept
+{
+    return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - acSince).count());
+}
+
+// The NPC the local player is talking to, see DialogueService::FindOwnConversationPartner.
+const Actor* FindConversationSpeaker() noexcept
+{
+    const MenuTopicManager* pManager = MenuTopicManager::Get();
+    if (!pManager || !pManager->menuOpen || !pManager->speaker)
+        return nullptr;
+
+    return Cast<Actor>(TESObjectREFR::GetByHandle(pManager->speaker.handle.iBits));
+}
+
+std::optional<uint32_t> FindServerId(World& aWorld, const uint32_t acFormId) noexcept
+{
+    const auto view = aWorld.view<FormIdComponent>();
+    for (const auto entity : view)
+    {
+        if (view.get<FormIdComponent>(entity).Id == acFormId)
+            return Utils::GetServerId(entity);
+    }
+
+    return std::nullopt;
+}
+
+// Outdoors cells are 4096-unit squares, so a player next to the NPC can be in the next cell: the worldspace is what
+// has to match. Indoors one cell can hold several floors, so the height is limited as well.
+bool IsInRange(const Actor* apSpeaker, const Actor* apPlayer) noexcept
+{
+    if (!apSpeaker || !apPlayer)
+        return false;
+
+    TESObjectCELL* pSpeakerCell = apSpeaker->GetParentCellEx();
+    TESObjectCELL* pPlayerCell = apPlayer->GetParentCellEx();
+    if (!pSpeakerCell || !pPlayerCell)
+        return false;
+
+    const bool cSpeakerInterior = pSpeakerCell->cellFlags & 1;
+    const bool cPlayerInterior = pPlayerCell->cellFlags & 1;
+    if (cSpeakerInterior != cPlayerInterior)
+        return false;
+
+    const float cDeltaX = apSpeaker->position.x - apPlayer->position.x;
+    const float cDeltaY = apSpeaker->position.y - apPlayer->position.y;
+    const float cDeltaZ = apSpeaker->position.z - apPlayer->position.z;
+
+    if (cSpeakerInterior)
+    {
+        if (pSpeakerCell != pPlayerCell || std::abs(cDeltaZ) > PartyDialogueService::kInteriorHeightLimit)
+            return false;
+    }
+    else if (apSpeaker->GetWorldSpace() != apPlayer->GetWorldSpace())
+    {
+        return false;
+    }
+
+    return cDeltaX * cDeltaX + cDeltaY * cDeltaY + cDeltaZ * cDeltaZ <= PartyDialogueService::kRange * PartyDialogueService::kRange;
+}
+
+String GetPlayerName(World& aWorld, const uint32_t acPlayerId) noexcept
+{
+    if (const String* pName = aWorld.GetPartyService().GetKnownName(acPlayerId))
+        return *pName;
+
+    return fmt::format("Player {}", acPlayerId).c_str();
+}
+} // namespace
+
+PartyDialogueService::PartyDialogueService(World& aWorld, entt::dispatcher& aDispatcher, TransportService& aTransport) noexcept
+    : m_world(aWorld)
+    , m_transport(aTransport)
+{
+    m_updateConnection = aDispatcher.sink<UpdateEvent>().connect<&PartyDialogueService::OnUpdate>(this);
+    m_disconnectedConnection = aDispatcher.sink<DisconnectedEvent>().connect<&PartyDialogueService::OnDisconnected>(this);
+    m_partyLeftConnection = aDispatcher.sink<PartyLeftEvent>().connect<&PartyDialogueService::OnPartyLeft>(this);
+    m_snapshotConnection = aDispatcher.sink<NotifyDialogueSnapshot>().connect<&PartyDialogueService::OnNotifyDialogueSnapshot>(this);
+    m_voteConnection = aDispatcher.sink<NotifyDialogueVote>().connect<&PartyDialogueService::OnNotifyDialogueVote>(this);
+}
+
+PartyDialogueService::Stats PartyDialogueService::GetStats() const noexcept
+{
+    std::scoped_lock lock(m_mutex);
+    return m_stats;
+}
+
+DialogueSnapshot PartyDialogueService::GetSnapshot() const noexcept
+{
+    std::scoped_lock lock(m_mutex);
+    return m_role == Role::kLeader ? m_snapshot : m_leaderSnapshot;
+}
+
+bool PartyDialogueService::IsMirrorOpen() const noexcept
+{
+    return PartyDialogueMenu::Get() != nullptr;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Leader
+// ---------------------------------------------------------------------------------------------------------------------
+
+void PartyDialogueService::OnLeaderMenuCall(const char* apMethod, const GFxValue* apArgs, const uint32_t aCount) noexcept
+{
+    std::scoped_lock lock(m_mutex);
+    if (m_role != Role::kLeader || !apMethod)
+        return;
+
+    ++m_stats.MovieCallsCaptured;
+    auto& snapshot = m_snapshot;
+
+    if (std::strcmp(apMethod, DialogueMenu::kSetSpeakerName) == 0)
+    {
+        snapshot.SpeakerName = aCount >= 1 ? ReadString(apArgs[0]) : String();
+    }
+    else if (std::strcmp(apMethod, DialogueMenu::kShowDialogueText) == 0)
+    {
+        snapshot.Line = aCount >= 1 ? ReadString(apArgs[0]) : String();
+        snapshot.VoiceReady = false;
+        ++snapshot.LineSeq;
+        m_skipVotes.clear();
+        m_leaderHoldsSkip = false;
+    }
+    else if (std::strcmp(apMethod, DialogueMenu::kHideDialogueText) == 0)
+    {
+        snapshot.Line.clear();
+    }
+    else if (std::strcmp(apMethod, DialogueMenu::kPopulateDialogueList) == 0)
+    {
+        // (text, isNew, topicIndex) per topic, then the topic to select or -1, as DialogueMenu.as reads them.
+        snapshot.Topics.clear();
+        for (uint32_t i = 0; aCount >= 1 && i + 2 < aCount - 1; i += 3)
+        {
+            DialogueTopic topic{};
+            topic.Text = ReadString(apArgs[i]);
+            topic.IsNew = ReadBool(apArgs[i + 1]);
+            topic.Index = static_cast<uint32_t>(ReadNumber(apArgs[i + 2]));
+            snapshot.Topics.push_back(std::move(topic));
+        }
+        snapshot.SelectedIndex = aCount >= 1 ? static_cast<int32_t>(ReadNumber(apArgs[aCount - 1])) : -1;
+        snapshot.ListShown = false;
+        ++snapshot.TurnSeq;
+        m_topicVotes.clear();
+        m_leaderHoldsTopic = false;
+        spdlog::debug("[PartyDialogue] Turn {}: {} topics", snapshot.TurnSeq, snapshot.Topics.size());
+    }
+    else if (std::strcmp(apMethod, DialogueMenu::kShowDialogueList) == 0)
+    {
+        if (!snapshot.ListShown)
+            m_listShownAt = Clock::now();
+        snapshot.ListShown = true;
+        snapshot.HideExit = aCount >= 2 && ReadBool(apArgs[1]);
+    }
+    else if (std::strcmp(apMethod, DialogueMenu::kNotifyVoiceReady) == 0)
+    {
+        snapshot.VoiceReady = true;
+    }
+    else
+    {
+        // StartHideMenu: the end of the conversation is picked up in UpdateLeader.
+        return;
+    }
+
+    RefreshVoteListsLocked();
+    m_dirty = true;
+}
+
+bool PartyDialogueService::OnLeaderTopicClicked(const uint32_t aTopicIndex, uint32_t& aPlayIndex) noexcept
+{
+    std::scoped_lock lock(m_mutex);
+    aPlayIndex = aTopicIndex;
+
+    if (m_role != Role::kLeader || !m_snapshot.InConversation)
+        return true;
+
+    // Alone, or nothing to choose from: play it as the game would.
+    if (m_snapshot.Participants.size() <= 1 || m_snapshot.Topics.size() <= 1)
+    {
+        ++m_stats.TopicsPlayed;
+        return true;
+    }
+
+    m_topicVotes[m_transport.GetLocalPlayerId()] = aTopicIndex;
+    RefreshVoteListsLocked();
+    m_dirty = true;
+
+    if (HasEveryoneVotedLocked(m_snapshot.TopicVoters))
+    {
+        aPlayIndex = PickTopicLocked();
+        ++m_stats.TopicsPlayed;
+        RecordVoteTimeLocked();
+        return true;
+    }
+
+    m_leaderHoldsTopic = true;
+    m_allowClick = true;
+    NoticeLocked(fmt::format("Waiting for the party to pick ({}/{}). Click to go ahead without them.", m_snapshot.TopicVoters.size(), m_snapshot.Participants.size()).c_str());
+    spdlog::info("[PartyDialogue] Turn {}: leader picked topic {}, waiting for {} more", m_snapshot.TurnSeq, aTopicIndex, m_snapshot.Participants.size() - m_snapshot.TopicVoters.size());
+    return false;
+}
+
+bool PartyDialogueService::OnLeaderSkip() noexcept
+{
+    std::scoped_lock lock(m_mutex);
+    if (m_role != Role::kLeader || !m_snapshot.InConversation)
+        return true;
+
+    // A click while the pick is held: go ahead with the votes there are.
+    if (m_leaderHoldsTopic)
+    {
+        m_leaderHoldsTopic = false;
+        m_pendingAction = {LeaderAction::kPlayTopic, PickTopicLocked()};
+        ++m_stats.ForcedByLeader;
+        ++m_stats.TopicsPlayed;
+        RecordVoteTimeLocked();
+        spdlog::info("[PartyDialogue] Turn {}: leader went ahead with {}/{} votes", m_snapshot.TurnSeq, m_snapshot.TopicVoters.size(), m_snapshot.Participants.size());
+        return false;
+    }
+
+    if (m_snapshot.Participants.size() <= 1)
+        return true;
+
+    // A second click on the same line skips it anyway.
+    if (m_leaderHoldsSkip)
+    {
+        m_leaderHoldsSkip = false;
+        ++m_stats.ForcedByLeader;
+        ++m_stats.SkipsPlayed;
+        spdlog::info("[PartyDialogue] Line {}: leader skipped it with {}/{} votes", m_snapshot.LineSeq, m_snapshot.SkipVoters.size(), m_snapshot.Participants.size());
+        return true;
+    }
+
+    m_skipVotes.insert(m_transport.GetLocalPlayerId());
+    RefreshVoteListsLocked();
+    m_dirty = true;
+
+    if (HasEveryoneVotedLocked(m_snapshot.SkipVoters))
+    {
+        ++m_stats.SkipsPlayed;
+        return true;
+    }
+
+    m_leaderHoldsSkip = true;
+    m_allowClick = true;
+    NoticeLocked(fmt::format("Waiting for the party to skip ({}/{}). Click again to skip anyway.", m_snapshot.SkipVoters.size(), m_snapshot.Participants.size()).c_str());
+    return false;
+}
+
+void PartyDialogueService::OnNotifyDialogueVote(const NotifyDialogueVote& acMessage) noexcept
+{
+    std::scoped_lock lock(m_mutex);
+    if (m_role != Role::kLeader)
+        return;
+
+    ++m_stats.VotesReceived;
+    const String cName = GetPlayerName(m_world, acMessage.PlayerId);
+
+    switch (acMessage.VoteKind)
+    {
+    case DialogueVoteRequest::kTopic:
+    {
+        const DialogueTopic* pTopic = FindTopicLocked(acMessage.Value);
+        if (!m_snapshot.InConversation || acMessage.Seq != m_snapshot.TurnSeq || !pTopic)
+        {
+            ++m_stats.StaleVotes;
+            spdlog::info("[PartyDialogue] Dropped {}'s pick of topic {} for turn {}, the turn is {}", cName, acMessage.Value, acMessage.Seq, m_snapshot.TurnSeq);
+            return;
+        }
+        m_topicVotes[acMessage.PlayerId] = acMessage.Value;
+        NoticeLocked(fmt::format("{} picked \"{}\".", cName, pTopic->Text).c_str());
+        spdlog::info("[PartyDialogue] Turn {}: {} picked topic {}", m_snapshot.TurnSeq, cName, acMessage.Value);
+        break;
+    }
+    case DialogueVoteRequest::kSkip:
+        if (!m_snapshot.InConversation || acMessage.Seq != m_snapshot.LineSeq)
+        {
+            ++m_stats.StaleVotes;
+            spdlog::info("[PartyDialogue] Dropped {}'s skip of line {}, the line is {}", cName, acMessage.Seq, m_snapshot.LineSeq);
+            return;
+        }
+        m_skipVotes.insert(acMessage.PlayerId);
+        NoticeLocked(fmt::format("{} wants to skip.", cName).c_str());
+        break;
+    case DialogueVoteRequest::kLeave:
+        m_leftPlayers.insert(acMessage.PlayerId);
+        m_participantsCooldown = 0.0;
+        spdlog::info("[PartyDialogue] {} left the conversation", cName);
+        break;
+    case DialogueVoteRequest::kJoin:
+        m_leftPlayers.erase(acMessage.PlayerId);
+        m_participantsCooldown = 0.0;
+        spdlog::info("[PartyDialogue] {} wants back into the conversation", cName);
+        break;
+    default: return;
+    }
+
+    RefreshVoteListsLocked();
+    m_dirty = true;
+}
+
+void PartyDialogueService::UpdateLeader(const double aDelta) noexcept
+{
+    const Actor* pSpeaker = DialogueMenu::IsOpen() ? FindConversationSpeaker() : nullptr;
+
+    bool inConversation;
+    {
+        std::scoped_lock lock(m_mutex);
+        inConversation = m_snapshot.InConversation;
+    }
+
+    if (!pSpeaker)
+    {
+        if (inConversation)
+            EndLeaderConversation();
+        return;
+    }
+
+    bool refreshParticipants;
+    {
+        std::scoped_lock lock(m_mutex);
+        if (!m_snapshot.InConversation || m_speakerFormId != pSpeaker->formID)
+        {
+            m_snapshot.InConversation = true;
+            m_speakerFormId = pSpeaker->formID;
+            m_snapshot.SpeakerId = FindServerId(m_world, pSpeaker->formID).value_or(0);
+            m_leftPlayers.clear();
+            m_participantsCooldown = 0.0;
+            m_conversationStartedAt = Clock::now();
+            m_statsAtStart = m_stats;
+            m_dirty = true;
+            spdlog::info("[PartyDialogue] Leader conversation with {:X} (server id {:X}) started", m_speakerFormId, m_snapshot.SpeakerId);
+        }
+
+        m_participantsCooldown -= aDelta;
+        refreshParticipants = m_participantsCooldown <= 0.0;
+    }
+
+    if (refreshParticipants)
+        UpdateParticipants(pSpeaker);
+
+    LeaderAction action{};
+    bool allowClick;
+    Vector<String> notices;
+    std::optional<DialogueSnapshotRequest> request;
+    {
+        std::scoped_lock lock(m_mutex);
+        if (m_pendingAction.Type == LeaderAction::kNone)
+            m_pendingAction = CheckVotesLocked();
+        action = std::exchange(m_pendingAction, {});
+        allowClick = std::exchange(m_allowClick, false);
+        notices.swap(m_notices);
+        if (m_dirty)
+        {
+            m_dirty = false;
+            request.emplace();
+            request->Snapshot = m_snapshot;
+            ++m_stats.SnapshotsSent;
+        }
+    }
+
+    // Outside the lock: the game calls the hooks back from these.
+    switch (action.Type)
+    {
+    case LeaderAction::kPlayTopic:
+        spdlog::info("[PartyDialogue] Playing topic {}", action.TopicIndex);
+        if (!DialogueMenu::PlayTopic(action.TopicIndex))
+            spdlog::warn("[PartyDialogue] Couldn't play topic {}: the dialogue menu is gone", action.TopicIndex);
+        break;
+    case LeaderAction::kSkip:
+        spdlog::info("[PartyDialogue] Skipping the line, everyone asked");
+        DialogueMenu::PlaySkip();
+        break;
+    default: break;
+    }
+
+    if (allowClick)
+        DialogueMenu::AllowClick();
+
+    for (const auto& cNotice : notices)
+        Utils::ShowHudMessage(cNotice);
+
+    if (request)
+        m_transport.Send(*request);
+}
+
+void PartyDialogueService::UpdateParticipants(const Actor* apSpeaker) noexcept
+{
+    const uint32_t cLocalId = m_transport.GetLocalPlayerId();
+    const auto& cMembers = m_world.GetPartyService().GetPartyMembers();
+
+    Vector<uint32_t> inRange{cLocalId};
+    const auto view = m_world.view<PlayerComponent, FormIdComponent>();
+    for (const auto entity : view)
+    {
+        const uint32_t cPlayerId = view.get<PlayerComponent>(entity).Id;
+        if (cPlayerId == cLocalId || !Contains(cMembers, cPlayerId))
+            continue;
+
+        const auto* pPlayer = Cast<Actor>(TESForm::GetById(view.get<FormIdComponent>(entity).Id));
+        if (IsInRange(apSpeaker, pPlayer))
+            inRange.push_back(cPlayerId);
+    }
+
+    std::scoped_lock lock(m_mutex);
+    m_participantsCooldown = kParticipantsInterval;
+
+    Vector<uint32_t> participants;
+    for (const uint32_t cId : inRange)
+    {
+        if (cId == cLocalId || m_leftPlayers.count(cId) == 0)
+            participants.push_back(cId);
+    }
+    std::sort(participants.begin(), participants.end());
+
+    if (participants == m_snapshot.Participants)
+        return;
+
+    spdlog::info("[PartyDialogue] {} players take part now (were {})", participants.size(), m_snapshot.Participants.size());
+    m_snapshot.Participants = std::move(participants);
+    RefreshVoteListsLocked();
+    m_dirty = true;
+}
+
+void PartyDialogueService::EndLeaderConversation() noexcept
+{
+    DialogueSnapshotRequest request{};
+    {
+        std::scoped_lock lock(m_mutex);
+
+        const Stats& cNow = m_stats;
+        const Stats& cStart = m_statsAtStart;
+        spdlog::info("[PartyDialogue] Leader conversation with {:X} ended after {} ms: {} topics played ({} split, {} by the leader alone), {} lines skipped, {} votes received ({} stale), "
+                     "{} snapshots sent, longest vote {} ms",
+                     m_speakerFormId, ElapsedMs(m_conversationStartedAt), cNow.TopicsPlayed - cStart.TopicsPlayed, cNow.SplitPicks - cStart.SplitPicks, cNow.ForcedByLeader - cStart.ForcedByLeader,
+                     cNow.SkipsPlayed - cStart.SkipsPlayed, cNow.VotesReceived - cStart.VotesReceived, cNow.StaleVotes - cStart.StaleVotes, cNow.SnapshotsSent - cStart.SnapshotsSent, cNow.LongestVoteMs);
+
+        // The sequence numbers keep counting, so a late vote can't match the next conversation.
+        const uint32_t cTurnSeq = m_snapshot.TurnSeq;
+        const uint32_t cLineSeq = m_snapshot.LineSeq;
+        m_snapshot = {};
+        m_snapshot.TurnSeq = cTurnSeq;
+        m_snapshot.LineSeq = cLineSeq;
+
+        m_topicVotes.clear();
+        m_skipVotes.clear();
+        m_leftPlayers.clear();
+        m_leaderHoldsTopic = false;
+        m_leaderHoldsSkip = false;
+        m_allowClick = false;
+        m_pendingAction = {};
+        m_speakerFormId = 0;
+        m_dirty = false;
+
+        request.Snapshot = m_snapshot;
+        ++m_stats.SnapshotsSent;
+    }
+
+    m_transport.Send(request);
+}
+
+PartyDialogueService::LeaderAction PartyDialogueService::CheckVotesLocked() noexcept
+{
+    if (m_leaderHoldsTopic && HasEveryoneVotedLocked(m_snapshot.TopicVoters))
+    {
+        m_leaderHoldsTopic = false;
+        ++m_stats.TopicsPlayed;
+        RecordVoteTimeLocked();
+        return {LeaderAction::kPlayTopic, PickTopicLocked()};
+    }
+
+    if (m_leaderHoldsSkip && HasEveryoneVotedLocked(m_snapshot.SkipVoters))
+    {
+        m_leaderHoldsSkip = false;
+        ++m_stats.SkipsPlayed;
+        return {LeaderAction::kSkip};
+    }
+
+    return {};
+}
+
+uint32_t PartyDialogueService::PickTopicLocked() noexcept
+{
+    // Votes of the players taking part, per topic, in the order the menu lists the topics.
+    Vector<std::pair<uint32_t, uint32_t>> tally;
+    uint32_t total = 0;
+    for (const auto& cTopic : m_snapshot.Topics)
+    {
+        uint32_t votes = 0;
+        for (const auto& [cPlayerId, cIndex] : m_topicVotes)
+        {
+            if (cIndex == cTopic.Index && Contains(m_snapshot.Participants, cPlayerId))
+                ++votes;
+        }
+        if (votes)
+        {
+            tally.emplace_back(cTopic.Index, votes);
+            total += votes;
+        }
+    }
+
+    if (tally.empty())
+    {
+        // Can't happen while the leader's own pick is in, but play something sensible rather than nothing.
+        const auto cIt = m_topicVotes.find(m_transport.GetLocalPlayerId());
+        return cIt != m_topicVotes.end() ? cIt->second : (m_snapshot.Topics.empty() ? 0 : m_snapshot.Topics.front().Index);
+    }
+
+    if (tally.size() > 1)
+        ++m_stats.SplitPicks;
+
+    std::uniform_int_distribution<uint32_t> distribution(0, total - 1);
+    uint32_t roll = distribution(m_random);
+    for (const auto& [cIndex, cVotes] : tally)
+    {
+        if (roll < cVotes)
+        {
+            spdlog::info("[PartyDialogue] Turn {}: picked topic {} with {}/{} votes ({} topics had votes)", m_snapshot.TurnSeq, cIndex, cVotes, total, tally.size());
+            return cIndex;
+        }
+        roll -= cVotes;
+    }
+
+    return tally.back().first;
+}
+
+bool PartyDialogueService::HasEveryoneVotedLocked(const Vector<uint32_t>& acVoters) const noexcept
+{
+    for (const uint32_t cId : m_snapshot.Participants)
+    {
+        if (!Contains(acVoters, cId))
+            return false;
+    }
+
+    return true;
+}
+
+void PartyDialogueService::RecordVoteTimeLocked() noexcept
+{
+    if (m_listShownAt == Clock::time_point{})
+        return;
+
+    m_stats.LastVoteMs = ElapsedMs(m_listShownAt);
+    m_stats.LongestVoteMs = std::max(m_stats.LongestVoteMs, m_stats.LastVoteMs);
+    m_listShownAt = {};
+}
+
+void PartyDialogueService::RefreshVoteListsLocked() noexcept
+{
+    auto& snapshot = m_snapshot;
+
+    snapshot.TopicVoters.clear();
+    for (auto& topic : snapshot.Topics)
+        topic.Votes = 0;
+
+    for (const auto& [cPlayerId, cIndex] : m_topicVotes)
+    {
+        snapshot.TopicVoters.push_back(cPlayerId);
+        for (auto& topic : snapshot.Topics)
+        {
+            if (topic.Index == cIndex)
+                topic.Votes = static_cast<uint8_t>(std::min<uint32_t>(topic.Votes + 1u, 0xFF));
+        }
+    }
+
+    snapshot.SkipVoters.assign(m_skipVotes.begin(), m_skipVotes.end());
+
+    std::sort(snapshot.TopicVoters.begin(), snapshot.TopicVoters.end());
+    std::sort(snapshot.SkipVoters.begin(), snapshot.SkipVoters.end());
+}
+
+const DialogueTopic* PartyDialogueService::FindTopicLocked(const uint32_t aTopicIndex) const noexcept
+{
+    for (const auto& cTopic : m_snapshot.Topics)
+    {
+        if (cTopic.Index == aTopicIndex)
+            return &cTopic;
+    }
+
+    return nullptr;
+}
+
+void PartyDialogueService::NoticeLocked(String aText) noexcept
+{
+    m_notices.push_back(std::move(aText));
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Member
+// ---------------------------------------------------------------------------------------------------------------------
+
+void PartyDialogueService::OnNotifyDialogueSnapshot(const NotifyDialogueSnapshot& acMessage) noexcept
+{
+    const auto& partyService = m_world.GetPartyService();
+    if (!partyService.IsInParty() || partyService.IsLeader() || acMessage.PlayerId != partyService.GetLeaderPlayerId())
+        return;
+
+    std::scoped_lock lock(m_mutex);
+    // It can arrive before OnUpdate has seen this leader; record it so that doesn't reset the state.
+    m_role = Role::kMember;
+    m_leaderId = acMessage.PlayerId;
+
+    m_leaderSnapshot = acMessage.Snapshot;
+    m_leaderSnapshotChanged = true;
+    ++m_stats.SnapshotsReceived;
+}
+
+void PartyDialogueService::UpdateMember(const double aDelta) noexcept
+{
+    const bool cMirrorOpen = TrackMirror();
+
+    bool changed;
+    DialogueSnapshot snapshot;
+    {
+        std::scoped_lock lock(m_mutex);
+        changed = std::exchange(m_leaderSnapshotChanged, false);
+        snapshot = m_leaderSnapshot;
+    }
+
+    const uint32_t cLocalId = m_transport.GetLocalPlayerId();
+
+    m_busyCooldown -= aDelta;
+    if (m_busyCooldown <= 0.0)
+    {
+        m_busyCooldown = kBusyInterval;
+        m_busy = IsLocalPlayerBusy();
+    }
+
+    if (!snapshot.InConversation)
+    {
+        m_leftByPlayer = false;
+        m_leftWhileBusy = false;
+    }
+
+    const bool cListed = snapshot.InConversation && Contains(snapshot.Participants, cLocalId);
+
+    // Busy with a menu of our own (a shop, a container, a conversation of our own): don't hold the party up, and come
+    // back once done, unless the player left on purpose.
+    if (snapshot.InConversation && !m_leftByPlayer)
+    {
+        if (m_busy && cListed && !m_leftWhileBusy)
+        {
+            spdlog::info("[PartyDialogue] Leaving the leader's conversation while another menu is open");
+            m_leftWhileBusy = true;
+            SendVote(DialogueVoteRequest::kLeave, 0, 0);
+        }
+        else if (!m_busy && m_leftWhileBusy)
+        {
+            spdlog::info("[PartyDialogue] Back in the leader's conversation");
+            m_leftWhileBusy = false;
+            SendVote(DialogueVoteRequest::kJoin, 0, 0);
+        }
+    }
+
+    const bool cWantMirror = cListed && !m_busy && !m_leftByPlayer;
+    m_mirrorRequestAge += aDelta;
+
+    if (cWantMirror && !cMirrorOpen)
+    {
+        if (!m_mirrorRequested || m_mirrorRequestAge > kMirrorRequestTimeout)
+        {
+            PartyDialogueMenu::Register();
+            PartyDialogueMenu::Open();
+            m_mirrorRequested = true;
+            m_mirrorRequestAge = 0.0;
+            spdlog::info("[PartyDialogue] Opening the party dialogue menu (turn {}, line {})", snapshot.TurnSeq, snapshot.LineSeq);
+        }
+        return;
+    }
+
+    if (!cWantMirror && cMirrorOpen)
+    {
+        if (!m_closingMirror)
+        {
+            // Fade out as the game's menu does; the movie then calls CloseMenu and FadeDone, and FadeDone closes it.
+            m_closingMirror = true;
+            m_mirrorRequestAge = 0.0;
+            if (auto* pMenu = PartyDialogueMenu::Get())
+                pMenu->Invoke(DialogueMenu::kStartHideMenu);
+            spdlog::info("[PartyDialogue] Closing the party dialogue menu ({})", snapshot.InConversation ? "not taking part" : "the conversation ended");
+        }
+        else if (m_mirrorRequestAge > kMirrorRequestTimeout)
+        {
+            PartyDialogueMenu::Close();
+            m_mirrorRequestAge = 0.0;
+        }
+        return;
+    }
+
+    if (cMirrorOpen && !m_closingMirror && (changed || !m_mirrorPrimed))
+        ApplyToMirror(!m_mirrorPrimed);
+}
+
+void PartyDialogueService::ApplyToMirror(const bool aFull) noexcept
+{
+    PartyDialogueMenu* pMenu = PartyDialogueMenu::Get();
+    if (!pMenu)
+        return;
+
+    DialogueSnapshot snapshot;
+    {
+        std::scoped_lock lock(m_mutex);
+        snapshot = m_leaderSnapshot;
+    }
+
+    const DialogueSnapshot& cShown = m_shownSnapshot;
+    const uint32_t cLocalId = m_transport.GetLocalPlayerId();
+
+    if (aFull || snapshot.SpeakerName != cShown.SpeakerName)
+    {
+        const GFxValue cName = MakeString(snapshot.SpeakerName);
+        pMenu->Invoke(DialogueMenu::kSetSpeakerName, &cName, 1);
+    }
+
+    const bool cNewTurn = aFull || snapshot.TurnSeq != cShown.TurnSeq;
+    if (cNewTurn || snapshot.Topics != cShown.Topics || snapshot.SelectedIndex != cShown.SelectedIndex)
+    {
+        // The text has to outlive the call.
+        Vector<String> texts;
+        texts.reserve(snapshot.Topics.size());
+        for (const auto& cTopic : snapshot.Topics)
+            texts.push_back(cTopic.Votes ? String(fmt::format("{}  ({})", cTopic.Text, cTopic.Votes).c_str()) : cTopic.Text);
+
+        Vector<GFxValue> args;
+        args.reserve(snapshot.Topics.size() * 3 + 1);
+        for (size_t i = 0; i < snapshot.Topics.size(); ++i)
+        {
+            args.push_back(MakeString(texts[i]));
+            args.push_back(MakeBool(snapshot.Topics[i].IsNew));
+            args.push_back(MakeNumber(snapshot.Topics[i].Index));
+        }
+        args.push_back(MakeNumber(snapshot.SelectedIndex));
+        pMenu->Invoke(DialogueMenu::kPopulateDialogueList, args.data(), static_cast<uint32_t>(args.size()));
+    }
+
+    if (snapshot.ListShown && (cNewTurn || !cShown.ListShown))
+    {
+        const GFxValue cArgs[] = {MakeBool(true), MakeBool(snapshot.HideExit)};
+        pMenu->Invoke(DialogueMenu::kShowDialogueList, cArgs, 2);
+    }
+
+    const bool cNewLine = aFull || snapshot.LineSeq != cShown.LineSeq;
+    if (cNewLine || snapshot.Line != cShown.Line || snapshot.SkipVoters != cShown.SkipVoters || snapshot.Participants.size() != cShown.Participants.size())
+    {
+        if (snapshot.Line.empty())
+        {
+            pMenu->Invoke(DialogueMenu::kHideDialogueText);
+        }
+        else
+        {
+            const String cText = snapshot.SkipVoters.empty() ? snapshot.Line : String(fmt::format("{}  (skip {}/{})", snapshot.Line, snapshot.SkipVoters.size(), snapshot.Participants.size()).c_str());
+            const GFxValue cLine = MakeString(cText);
+            pMenu->Invoke(DialogueMenu::kShowDialogueText, &cLine, 1);
+        }
+    }
+
+    // Lets the player click to skip, unless they already did for this line.
+    if (snapshot.VoiceReady && (cNewLine || !cShown.VoiceReady) && !Contains(snapshot.SkipVoters, cLocalId))
+        pMenu->Invoke(DialogueMenu::kNotifyVoiceReady);
+
+    m_shownSnapshot = std::move(snapshot);
+    m_mirrorPrimed = true;
+}
+
+bool PartyDialogueService::TrackMirror() noexcept
+{
+    const bool cOpen = PartyDialogueMenu::Get() != nullptr;
+
+    std::scoped_lock lock(m_mutex);
+    if (cOpen != m_mirrorOpen)
+    {
+        m_mirrorOpen = cOpen;
+        m_mirrorRequested = false;
+        m_mirrorPrimed = false;
+        m_closingMirror = false;
+        m_shownSnapshot = {};
+        if (cOpen)
+            ++m_stats.MirrorOpens;
+        spdlog::info("[PartyDialogue] Party dialogue menu {}", cOpen ? "opened" : "closed");
+    }
+
+    return cOpen;
+}
+
+void PartyDialogueService::OnMirrorTopicClicked(const uint32_t aTopicIndex) noexcept
+{
+    uint32_t turn;
+    {
+        std::scoped_lock lock(m_mutex);
+        turn = m_leaderSnapshot.TurnSeq;
+    }
+
+    spdlog::info("[PartyDialogue] Picked topic {} for turn {}", aTopicIndex, turn);
+    SendVote(DialogueVoteRequest::kTopic, turn, aTopicIndex);
+}
+
+void PartyDialogueService::OnMirrorSkip() noexcept
+{
+    uint32_t line;
+    {
+        std::scoped_lock lock(m_mutex);
+        line = m_leaderSnapshot.LineSeq;
+    }
+
+    SendVote(DialogueVoteRequest::kSkip, line, 0);
+}
+
+void PartyDialogueService::OnMirrorClosed() noexcept
+{
+    if (m_closingMirror)
+        return;
+
+    // The player closed it: stop holding the party up until they talk to the NPC again.
+    spdlog::info("[PartyDialogue] Left the leader's conversation");
+    m_leftByPlayer = true;
+    m_closingMirror = true;
+    m_mirrorRequestAge = 0.0;
+    SendVote(DialogueVoteRequest::kLeave, 0, 0);
+}
+
+bool PartyDialogueService::RequestJoin() noexcept
+{
+    DialogueSnapshot snapshot;
+    {
+        std::scoped_lock lock(m_mutex);
+        if (m_role != Role::kMember)
+            return false;
+        snapshot = m_leaderSnapshot;
+    }
+
+    if (!snapshot.InConversation)
+        return false;
+
+    if (m_leftByPlayer)
+    {
+        spdlog::info("[PartyDialogue] Asking back into the leader's conversation");
+        m_leftByPlayer = false;
+        SendVote(DialogueVoteRequest::kJoin, 0, 0);
+        return true;
+    }
+
+    if (Contains(snapshot.Participants, m_transport.GetLocalPlayerId()))
+    {
+        m_mirrorRequested = false;
+        return true;
+    }
+
+    return false;
+}
+
+void PartyDialogueService::SendVote(const uint8_t aKind, const uint32_t aSeq, const uint32_t aValue) noexcept
+{
+    DialogueVoteRequest request{};
+    request.VoteKind = static_cast<DialogueVoteRequest::Kind>(aKind);
+    request.Seq = aSeq;
+    request.Value = aValue;
+    m_transport.Send(request);
+
+    std::scoped_lock lock(m_mutex);
+    ++m_stats.VotesSent;
+}
+
+bool PartyDialogueService::IsLocalPlayerBusy() const noexcept
+{
+    if (const MenuTopicManager* pManager = MenuTopicManager::Get(); pManager && pManager->menuOpen)
+        return true;
+
+    const UI* pUI = UI::Get();
+    if (!pUI)
+        return false;
+
+    for (const char* pName : kBusyMenus)
+    {
+        if (pUI->GetMenuOpen(BSFixedString(pName)))
+            return true;
+    }
+
+    return false;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Both
+// ---------------------------------------------------------------------------------------------------------------------
+
+void PartyDialogueService::OnUpdate(const UpdateEvent& acEvent) noexcept
+{
+    const auto& partyService = m_world.GetPartyService();
+    const bool cInParty = m_transport.IsOnline() && partyService.IsInParty();
+    const Role cRole = !cInParty ? Role::kNone : partyService.IsLeader() ? Role::kLeader : Role::kMember;
+    const uint32_t cLeaderId = cInParty ? partyService.GetLeaderPlayerId() : 0;
+
+    bool changed;
+    {
+        std::scoped_lock lock(m_mutex);
+        changed = cRole != m_role || cLeaderId != m_leaderId;
+    }
+
+    if (changed)
+    {
+        spdlog::info("[PartyDialogue] Role changed to {} (leader {})", cRole == Role::kLeader ? "leader" : cRole == Role::kMember ? "member" : "none", cLeaderId);
+        Reset();
+        std::scoped_lock lock(m_mutex);
+        m_role = cRole;
+        m_leaderId = cLeaderId;
+    }
+
+    switch (cRole)
+    {
+    case Role::kLeader: UpdateLeader(acEvent.Delta); break;
+    case Role::kMember: UpdateMember(acEvent.Delta); break;
+    default: break;
+    }
+}
+
+void PartyDialogueService::OnDisconnected(const DisconnectedEvent& acEvent) noexcept
+{
+    Reset();
+}
+
+void PartyDialogueService::OnPartyLeft(const PartyLeftEvent& acEvent) noexcept
+{
+    Reset();
+}
+
+void PartyDialogueService::Reset() noexcept
+{
+    bool closeMirror;
+    {
+        std::scoped_lock lock(m_mutex);
+        closeMirror = m_mirrorOpen;
+
+        m_role = Role::kNone;
+        m_leaderId = 0;
+
+        const uint32_t cTurnSeq = m_snapshot.TurnSeq;
+        const uint32_t cLineSeq = m_snapshot.LineSeq;
+        m_snapshot = {};
+        m_snapshot.TurnSeq = cTurnSeq;
+        m_snapshot.LineSeq = cLineSeq;
+        m_dirty = false;
+        m_topicVotes.clear();
+        m_skipVotes.clear();
+        m_leftPlayers.clear();
+        m_leaderHoldsTopic = false;
+        m_leaderHoldsSkip = false;
+        m_allowClick = false;
+        m_pendingAction = {};
+        m_notices.clear();
+        m_speakerFormId = 0;
+        m_participantsCooldown = 0.0;
+
+        m_leaderSnapshot = {};
+        m_leaderSnapshotChanged = false;
+        m_closingMirror = closeMirror;
+    }
+
+    m_leftByPlayer = false;
+    m_leftWhileBusy = false;
+    m_mirrorRequested = false;
+    m_mirrorRequestAge = 0.0;
+
+    if (closeMirror)
+        PartyDialogueMenu::Close();
+}

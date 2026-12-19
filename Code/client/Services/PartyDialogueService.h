@@ -1,0 +1,196 @@
+#pragma once
+
+#include <Structs/DialogueSnapshot.h>
+
+#include <chrono>
+#include <mutex>
+#include <random>
+
+struct World;
+struct TransportService;
+struct UpdateEvent;
+struct DisconnectedEvent;
+struct PartyLeftEvent;
+struct NotifyDialogueSnapshot;
+struct NotifyDialogueVote;
+struct GFxValue;
+struct Actor;
+
+/**
+ * @brief Lets the whole party take part in the leader's conversations.
+ *
+ * Only the leader's game runs a conversation. The leader's client copies what its dialogue menu shows into a
+ * DialogueSnapshot (through the DialogueMenu hooks) and sends it whenever it changes. Members in range see it in
+ * PartyDialogueMenu, a copy of the dialogue menu, and their clicks come back to the leader as votes:
+ *
+ * - Topics: the conversation waits until everyone taking part has picked one, then plays a pick chosen at random,
+ *   weighted by votes. With only one topic there's nothing to wait for.
+ * - Lines: a line is skipped once everyone taking part has asked to skip it.
+ * - The leader can go ahead without the others by clicking again while waiting.
+ *
+ * Taking part means being within kRange of the NPC: in the same worldspace outdoors, or in the same cell and on about
+ * the same floor indoors. A member who closes the menu stops being waited for, until they talk to the NPC again. A
+ * member who arrives mid-conversation gets the latest snapshot, which is the whole state.
+ *
+ * The DialogueMenu hooks can run off the main thread, so the shared state is behind m_mutex, which is never held while
+ * calling into the game (the game can call the hooks back).
+ */
+struct PartyDialogueService
+{
+    PartyDialogueService(World& aWorld, entt::dispatcher& aDispatcher, TransportService& aTransport) noexcept;
+    ~PartyDialogueService() noexcept = default;
+
+    TP_NOCOPYMOVE(PartyDialogueService);
+
+    // Players within this distance (game units) of the NPC take part.
+    static constexpr float kRange = 1024.f;
+    // Indoors, how far above or below the NPC they may be (a cell can span several floors).
+    static constexpr float kInteriorHeightLimit = 384.f;
+
+    // Leader, from the DialogueMenu hooks. Safe from any thread.
+    void OnLeaderMenuCall(const char* apMethod, const GFxValue* apArgs, uint32_t aCount) noexcept;
+    // False holds the click back for the vote. When true, aPlayIndex is the topic to play (the vote's pick).
+    [[nodiscard]] bool OnLeaderTopicClicked(uint32_t aTopicIndex, uint32_t& aPlayIndex) noexcept;
+    // False holds the skip back for the vote.
+    [[nodiscard]] bool OnLeaderSkip() noexcept;
+
+    // Member, from PartyDialogueMenu's callbacks.
+    void OnMirrorTopicClicked(uint32_t aTopicIndex) noexcept;
+    void OnMirrorSkip() noexcept;
+    void OnMirrorClosed() noexcept;
+
+    // Member, when the player tries to talk to the NPC the leader is talking to. True if that brings the player
+    // (back) into the conversation, false if they're too far away to take part.
+    bool RequestJoin() noexcept;
+
+    // Counters for the debug view and the playtest log.
+    struct Stats
+    {
+        uint64_t SnapshotsSent{};
+        uint64_t SnapshotsReceived{};
+        uint64_t VotesSent{};
+        uint64_t VotesReceived{};
+        uint64_t StaleVotes{};
+        uint64_t TopicsPlayed{};
+        uint64_t SplitPicks{};
+        uint64_t SkipsPlayed{};
+        uint64_t ForcedByLeader{};
+        uint64_t MirrorOpens{};
+        uint64_t MovieCallsCaptured{};
+        // How long the last and the longest vote took, from the leader's list showing to the pick.
+        uint64_t LastVoteMs{};
+        uint64_t LongestVoteMs{};
+    };
+
+    [[nodiscard]] Stats GetStats() const noexcept;
+    // What the leader's client last sent, or what a member's last got.
+    [[nodiscard]] DialogueSnapshot GetSnapshot() const noexcept;
+    [[nodiscard]] bool IsMirrorOpen() const noexcept;
+
+protected:
+    void OnUpdate(const UpdateEvent& acEvent) noexcept;
+    void OnDisconnected(const DisconnectedEvent& acEvent) noexcept;
+    void OnPartyLeft(const PartyLeftEvent& acEvent) noexcept;
+    void OnNotifyDialogueSnapshot(const NotifyDialogueSnapshot& acMessage) noexcept;
+    void OnNotifyDialogueVote(const NotifyDialogueVote& acMessage) noexcept;
+
+private:
+    using Clock = std::chrono::steady_clock;
+
+    enum class Role : uint8_t
+    {
+        kNone,
+        kLeader,
+        kMember,
+    };
+
+    // Something the leader's game has to do once the vote allows it.
+    struct LeaderAction
+    {
+        enum Kind : uint8_t
+        {
+            kNone,
+            kPlayTopic,
+            kSkip,
+        };
+
+        Kind Type{kNone};
+        uint32_t TopicIndex{};
+    };
+
+    // Leader
+    void UpdateLeader(double aDelta) noexcept;
+    void UpdateParticipants(const Actor* apSpeaker) noexcept;
+    void EndLeaderConversation() noexcept;
+    [[nodiscard]] LeaderAction CheckVotesLocked() noexcept;
+    [[nodiscard]] uint32_t PickTopicLocked() noexcept;
+    [[nodiscard]] bool HasEveryoneVotedLocked(const Vector<uint32_t>& acVoters) const noexcept;
+    void RecordVoteTimeLocked() noexcept;
+    void RefreshVoteListsLocked() noexcept;
+    [[nodiscard]] const DialogueTopic* FindTopicLocked(uint32_t aTopicIndex) const noexcept;
+    void NoticeLocked(String aText) noexcept;
+
+    // Member
+    void UpdateMember(double aDelta) noexcept;
+    // Notices the menu opening or going away (the UI creates and frees it).
+    [[nodiscard]] bool TrackMirror() noexcept;
+    void ApplyToMirror(bool aFull) noexcept;
+    void SendVote(uint8_t aKind, uint32_t aSeq, uint32_t aValue) noexcept;
+    [[nodiscard]] bool IsLocalPlayerBusy() const noexcept;
+
+    void Reset() noexcept;
+
+    World& m_world;
+    TransportService& m_transport;
+
+    mutable std::mutex m_mutex;
+    Role m_role{Role::kNone};
+    uint32_t m_leaderId{0};
+    Stats m_stats{};
+
+    // Leader: what the dialogue menu shows, plus the votes; sent to the party when m_dirty.
+    DialogueSnapshot m_snapshot{};
+    bool m_dirty{false};
+    // Topic index each player picked this turn, by player id.
+    Map<uint32_t, uint32_t> m_topicVotes{};
+    TiltedPhoques::Set<uint32_t> m_skipVotes{};
+    // Members who closed their menu this conversation.
+    TiltedPhoques::Set<uint32_t> m_leftPlayers{};
+    // The leader clicked and the click is held for the vote.
+    bool m_leaderHoldsTopic{false};
+    bool m_leaderHoldsSkip{false};
+    // The held click needs the menu to accept another one, so the leader can go ahead.
+    bool m_allowClick{false};
+    LeaderAction m_pendingAction{};
+    Clock::time_point m_listShownAt{};
+    Vector<String> m_notices{};
+    uint32_t m_speakerFormId{0};
+    double m_participantsCooldown{0.0};
+    // For the summary logged when a conversation ends.
+    Clock::time_point m_conversationStartedAt{};
+    Stats m_statsAtStart{};
+    std::mt19937 m_random{std::random_device{}()};
+
+    // Member: the leader's last snapshot and what the menu shows of it.
+    DialogueSnapshot m_leaderSnapshot{};
+    DialogueSnapshot m_shownSnapshot{};
+    bool m_leaderSnapshotChanged{false};
+    bool m_mirrorOpen{false};
+    bool m_mirrorPrimed{false};
+    bool m_mirrorRequested{false};
+    // The menu is being taken down by us, not by the player: closing it isn't leaving.
+    bool m_closingMirror{false};
+    // The player closed the menu (left), or we left for them because another menu was open.
+    bool m_leftByPlayer{false};
+    bool m_leftWhileBusy{false};
+    double m_busyCooldown{0.0};
+    bool m_busy{false};
+    // Seconds since we asked the UI to open or close the menu, to retry or force it if nothing happens.
+    double m_mirrorRequestAge{0.0};
+
+    entt::scoped_connection m_updateConnection;
+    entt::scoped_connection m_disconnectedConnection;
+    entt::scoped_connection m_partyLeftConnection;
+    entt::scoped_connection m_snapshotConnection;
+    entt::scoped_connection m_voteConnection;
+};
