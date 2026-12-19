@@ -28,6 +28,10 @@ namespace
 {
 constexpr double kParticipantsInterval = 0.5;
 constexpr double kSpeechcraftInterval = 1.0;
+// How often the profile line is logged, when there was anything to profile.
+constexpr double kProfileInterval = 60.0;
+// Room to serialize a snapshot in to measure it.
+constexpr size_t kMeasureBufferSize = 1 << 16;
 // How long a service conversation the player asked for may take to start.
 constexpr double kServiceStartTimeout = 10.0;
 // Quests of type None with at least this many stages are story quests, see ClassifyQuest.
@@ -163,6 +167,28 @@ uint64_t ElapsedMs(const std::chrono::steady_clock::time_point acSince) noexcept
     return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - acSince).count());
 }
 
+uint64_t ElapsedUs(const std::chrono::steady_clock::time_point acSince) noexcept
+{
+    return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now() - acSince).count());
+}
+
+uint64_t Average(const uint64_t acTotal, const uint64_t acCount) noexcept
+{
+    return acCount ? acTotal / acCount : 0;
+}
+
+String JoinIds(const Vector<uint32_t>& acIds) noexcept
+{
+    String text;
+    for (const uint32_t cId : acIds)
+    {
+        if (!text.empty())
+            text += ",";
+        text += std::to_string(cId).c_str();
+    }
+    return text;
+}
+
 // The NPC the local player is talking to, see DialogueService::FindOwnConversationPartner.
 const Actor* FindConversationSpeaker() noexcept
 {
@@ -263,8 +289,11 @@ bool PartyDialogueService::IsMirrorOpen() const noexcept
 void PartyDialogueService::OnDialogueMenuCall(const char* apMethod, const GFxValue* apArgs, const uint32_t aCount) noexcept
 {
     std::scoped_lock lock(m_mutex);
-    if (!apMethod)
+    if (!apMethod || m_role == Role::kNone)
         return;
+
+    HookTimer timer(m_stats);
+    spdlog::debug("[PartyDialogue] Movie call {} ({} args)", apMethod, aCount);
 
     // A member's own conversation: its topics are checked on the next update.
     if (m_role == Role::kMember)
@@ -353,6 +382,8 @@ bool PartyDialogueService::OnLeaderTopicClicked(const uint32_t aTopicIndex, uint
     if (m_role != Role::kLeader || !m_snapshot.InConversation)
         return true;
 
+    HookTimer timer(m_stats);
+
     // Alone, nothing to choose from, or the leader's own shopping: play it as the game would.
     const DialogueTopic* pTopic = FindTopicLocked(aTopicIndex);
     if (m_snapshot.Participants.size() <= 1 || m_snapshot.Topics.size() <= 1 || (pTopic && pTopic->IsService))
@@ -385,6 +416,8 @@ bool PartyDialogueService::OnLeaderSkip() noexcept
     std::scoped_lock lock(m_mutex);
     if (m_role != Role::kLeader || !m_snapshot.InConversation)
         return true;
+
+    HookTimer timer(m_stats);
 
     // A click while the pick is held: go ahead with the votes there are.
     if (m_leaderHoldsTopic)
@@ -603,7 +636,12 @@ void PartyDialogueService::UpdateLeader(const double aDelta) noexcept
         Utils::ShowHudMessage(cNotice);
 
     if (request)
+    {
+        const size_t cBytes = MeasureSnapshot(request->Snapshot);
+        spdlog::debug("[PartyDialogue] Sending snapshot: turn {}, line {}, {} topics, players [{}], {} bytes", request->Snapshot.TurnSeq, request->Snapshot.LineSeq, request->Snapshot.Topics.size(),
+                      JoinIds(request->Snapshot.Participants), cBytes);
         m_transport.Send(*request);
+    }
 }
 
 Vector<uint32_t> PartyDialogueService::FindPlayersInRange(const Actor* apCenter) const noexcept
@@ -867,6 +905,10 @@ void PartyDialogueService::OnNotifyDialogueSnapshot(const NotifyDialogueSnapshot
     m_leaderSnapshot = acMessage.Snapshot;
     m_leaderSnapshotChanged = true;
     ++m_stats.SnapshotsReceived;
+
+    const auto& cSnapshot = acMessage.Snapshot;
+    spdlog::debug("[PartyDialogue] Got snapshot: {}, turn {}, line {}, {} topics, players [{}], voted [{}], skip [{}]", cSnapshot.InConversation ? "talking" : "not talking", cSnapshot.TurnSeq,
+                  cSnapshot.LineSeq, cSnapshot.Topics.size(), JoinIds(cSnapshot.Participants), JoinIds(cSnapshot.TopicVoters), JoinIds(cSnapshot.SkipVoters));
 }
 
 void PartyDialogueService::UpdateMember(const double aDelta) noexcept
@@ -891,6 +933,9 @@ void PartyDialogueService::UpdateMember(const double aDelta) noexcept
         changed = std::exchange(m_leaderSnapshotChanged, false);
         snapshot = m_leaderSnapshot;
     }
+
+    if (changed)
+        TrackVoteAck(snapshot);
 
     const uint32_t cLocalId = m_transport.GetLocalPlayerId();
 
@@ -979,12 +1024,19 @@ void PartyDialogueService::ApplyToMirror(const bool aFull) noexcept
     }
 
     const DialogueSnapshot& cShown = m_shownSnapshot;
+
+    uint32_t invokes = 0;
+    const auto invoke = [pMenu, &invokes](const char* apMethod, const GFxValue* apArgs = nullptr, const uint32_t acCount = 0)
+    {
+        ++invokes;
+        pMenu->Invoke(apMethod, apArgs, acCount);
+    };
     const uint32_t cLocalId = m_transport.GetLocalPlayerId();
 
     if (aFull || snapshot.SpeakerName != cShown.SpeakerName)
     {
         const GFxValue cName = MakeString(snapshot.SpeakerName);
-        pMenu->Invoke(DialogueMenu::kSetSpeakerName, &cName, 1);
+        invoke(DialogueMenu::kSetSpeakerName, &cName, 1);
     }
 
     const bool cNewTurn = aFull || snapshot.TurnSeq != cShown.TurnSeq;
@@ -1005,13 +1057,13 @@ void PartyDialogueService::ApplyToMirror(const bool aFull) noexcept
             args.push_back(MakeNumber(snapshot.Topics[i].Index));
         }
         args.push_back(MakeNumber(snapshot.SelectedIndex));
-        pMenu->Invoke(DialogueMenu::kPopulateDialogueList, args.data(), static_cast<uint32_t>(args.size()));
+        invoke(DialogueMenu::kPopulateDialogueList, args.data(), static_cast<uint32_t>(args.size()));
     }
 
     if (snapshot.ListShown && (cNewTurn || !cShown.ListShown))
     {
         const GFxValue cArgs[] = {MakeBool(true), MakeBool(snapshot.HideExit)};
-        pMenu->Invoke(DialogueMenu::kShowDialogueList, cArgs, 2);
+        invoke(DialogueMenu::kShowDialogueList, cArgs, 2);
     }
 
     const bool cNewLine = aFull || snapshot.LineSeq != cShown.LineSeq;
@@ -1019,20 +1071,26 @@ void PartyDialogueService::ApplyToMirror(const bool aFull) noexcept
     {
         if (snapshot.Line.empty())
         {
-            pMenu->Invoke(DialogueMenu::kHideDialogueText);
+            invoke(DialogueMenu::kHideDialogueText);
         }
         else
         {
             const String cText = snapshot.SkipVoters.empty() ? snapshot.Line : String(fmt::format("{}  (skip {}/{})", snapshot.Line, snapshot.SkipVoters.size(), snapshot.Participants.size()).c_str());
             const GFxValue cLine = MakeString(cText);
-            pMenu->Invoke(DialogueMenu::kShowDialogueText, &cLine, 1);
+            invoke(DialogueMenu::kShowDialogueText, &cLine, 1);
         }
     }
 
     // Lets the player click to skip, unless they already did for this line.
     if (snapshot.VoiceReady && (cNewLine || !cShown.VoiceReady) && !Contains(snapshot.SkipVoters, cLocalId))
-        pMenu->Invoke(DialogueMenu::kNotifyVoiceReady);
+        invoke(DialogueMenu::kNotifyVoiceReady);
 
+    {
+        std::scoped_lock lock(m_mutex);
+        m_stats.MirrorInvokes += invokes;
+    }
+
+    spdlog::debug("[PartyDialogue] Updated the party dialogue menu: {} (turn {}, line {})", aFull ? "full" : "changes", snapshot.TurnSeq, snapshot.LineSeq);
     m_shownSnapshot = std::move(snapshot);
     m_mirrorPrimed = true;
 }
@@ -1097,6 +1155,7 @@ void PartyDialogueService::OnMirrorTopicClicked(const uint32_t aTopicIndex) noex
     }
 
     spdlog::info("[PartyDialogue] Picked topic {} for turn {}", aTopicIndex, turn);
+    m_topicVoteSent.emplace(turn, Clock::now());
     SendVote(DialogueVoteRequest::kTopic, turn, aTopicIndex);
 }
 
@@ -1108,6 +1167,8 @@ void PartyDialogueService::OnMirrorSkip() noexcept
         line = m_leaderSnapshot.LineSeq;
     }
 
+    spdlog::info("[PartyDialogue] Asked to skip line {}", line);
+    m_skipVoteSent.emplace(line, Clock::now());
     SendVote(DialogueVoteRequest::kSkip, line, 0);
 }
 
@@ -1198,6 +1259,7 @@ void PartyDialogueService::AdjustSpeechCheck(double& aValue) noexcept
     if (m_role != Role::kLeader)
         return;
 
+    HookTimer timer(m_stats);
     const uint32_t cLocalId = m_transport.GetLocalPlayerId();
     const Vector<uint32_t>& cGroup = m_snapshot.InConversation ? m_snapshot.Participants : m_nearbyPlayers;
 
@@ -1344,6 +1406,8 @@ bool PartyDialogueService::IsLocalPlayerBusy() const noexcept
 
 void PartyDialogueService::OnUpdate(const UpdateEvent& acEvent) noexcept
 {
+    const Clock::time_point cStart = Clock::now();
+
     const auto& partyService = m_world.GetPartyService();
     const bool cInParty = m_transport.IsOnline() && partyService.IsInParty();
     const Role cRole = !cInParty ? Role::kNone : partyService.IsLeader() ? Role::kLeader : Role::kMember;
@@ -1369,6 +1433,137 @@ void PartyDialogueService::OnUpdate(const UpdateEvent& acEvent) noexcept
     case Role::kLeader: UpdateLeader(acEvent.Delta); break;
     case Role::kMember: UpdateMember(acEvent.Delta); break;
     default: break;
+    }
+
+    if (cRole != Role::kNone)
+    {
+        const uint64_t cUs = ElapsedUs(cStart);
+        std::scoped_lock lock(m_mutex);
+        ++m_stats.Updates;
+        m_stats.UpdateTotalUs += cUs;
+        m_stats.UpdateMaxUs = std::max(m_stats.UpdateMaxUs, cUs);
+    }
+
+    m_profileCooldown -= acEvent.Delta;
+    if (m_profileCooldown <= 0.0)
+    {
+        m_profileCooldown = kProfileInterval;
+        LogProfile();
+    }
+}
+
+PartyDialogueService::HookTimer::~HookTimer() noexcept
+{
+    const uint64_t cUs = ElapsedUs(m_start);
+    ++m_stats.HookCalls;
+    m_stats.HookTotalUs += cUs;
+    m_stats.HookMaxUs = std::max(m_stats.HookMaxUs, cUs);
+}
+
+size_t PartyDialogueService::MeasureSnapshot(const DialogueSnapshot& acSnapshot) noexcept
+{
+    if (m_measureBuffer.size() < kMeasureBufferSize)
+        m_measureBuffer.resize(kMeasureBufferSize);
+
+    TiltedPhoques::ViewBuffer buffer(m_measureBuffer.data(), m_measureBuffer.size());
+    TiltedPhoques::Buffer::Writer writer(&buffer);
+    acSnapshot.Serialize(writer);
+    const size_t cBytes = writer.Size();
+
+    std::scoped_lock lock(m_mutex);
+    m_stats.SnapshotBytesTotal += cBytes;
+    m_stats.SnapshotBytesMax = std::max<uint64_t>(m_stats.SnapshotBytesMax, cBytes);
+    return cBytes;
+}
+
+void PartyDialogueService::TrackVoteAck(const DialogueSnapshot& acSnapshot) noexcept
+{
+    const uint32_t cLocalId = m_transport.GetLocalPlayerId();
+
+    const auto cAck = [this](std::optional<std::pair<uint32_t, Clock::time_point>>& aSent, const uint32_t acSeq, const Vector<uint32_t>& acVoters, const uint32_t acLocalId, const char* apWhat)
+    {
+        if (!aSent)
+            return;
+
+        // The turn or line moved on: the vote was settled without our seeing it in a snapshot.
+        if (acSeq != aSent->first)
+        {
+            aSent.reset();
+            return;
+        }
+
+        if (!Contains(acVoters, acLocalId))
+            return;
+
+        const uint64_t cMs = ElapsedMs(aSent->second);
+        aSent.reset();
+        spdlog::info("[PartyDialogue] The leader got our {} in {} ms", apWhat, cMs);
+
+        std::scoped_lock lock(m_mutex);
+        ++m_stats.VoteAcks;
+        m_stats.VoteAckLastMs = cMs;
+        m_stats.VoteAckMaxMs = std::max(m_stats.VoteAckMaxMs, cMs);
+    };
+
+    cAck(m_topicVoteSent, acSnapshot.TurnSeq, acSnapshot.TopicVoters, cLocalId, "pick");
+    cAck(m_skipVoteSent, acSnapshot.LineSeq, acSnapshot.SkipVoters, cLocalId, "skip");
+}
+
+void PartyDialogueService::LogProfile() noexcept
+{
+    Stats now;
+    Stats start;
+    {
+        std::scoped_lock lock(m_mutex);
+        now = m_stats;
+        start = std::exchange(m_profileWindowStart, m_stats);
+    }
+
+    const uint64_t cHooks = now.HookCalls - start.HookCalls;
+    const uint64_t cSent = now.SnapshotsSent - start.SnapshotsSent;
+    const uint64_t cReceived = now.SnapshotsReceived - start.SnapshotsReceived;
+    const uint64_t cVotes = now.VotesSent - start.VotesSent + now.VotesReceived - start.VotesReceived;
+    if (cHooks == 0 && cSent == 0 && cReceived == 0 && cVotes == 0)
+        return;
+
+    const uint64_t cUpdates = now.Updates - start.Updates;
+    spdlog::info("[PartyDialogue] Profile ({}): update avg {} us (max {} us overall); hooks {} calls, avg {} us (max {} us overall); snapshots {} sent, avg {} bytes (max {}), {} received; "
+                 "votes {} sent, {} received ({} stale); vote ack last {} ms, max {} ms; {} speech checks averaged; {} movie calls into the party menu",
+                 GetRoleName(), Average(now.UpdateTotalUs - start.UpdateTotalUs, cUpdates), now.UpdateMaxUs, cHooks, Average(now.HookTotalUs - start.HookTotalUs, cHooks), now.HookMaxUs, cSent,
+                 Average(now.SnapshotBytesTotal - start.SnapshotBytesTotal, cSent), now.SnapshotBytesMax, cReceived, now.VotesSent - start.VotesSent, now.VotesReceived - start.VotesReceived,
+                 now.StaleVotes - start.StaleVotes, now.VoteAckLastMs, now.VoteAckMaxMs, now.SpeechChecksAveraged - start.SpeechChecksAveraged, now.MirrorInvokes - start.MirrorInvokes);
+}
+
+const char* PartyDialogueService::GetRoleName() const noexcept
+{
+    std::scoped_lock lock(m_mutex);
+    switch (m_role)
+    {
+    case Role::kLeader: return "leader";
+    case Role::kMember: return "member";
+    default: return "none";
+    }
+}
+
+void PartyDialogueService::LogState() const noexcept
+{
+    const char* pRole = GetRoleName();
+
+    std::scoped_lock lock(m_mutex);
+    const DialogueSnapshot& cSnapshot = m_role == Role::kLeader ? m_snapshot : m_leaderSnapshot;
+
+    spdlog::info("[PartyDialogue] State: role {}, leader {}, mirror {}, busy {}, left by player {}, left while busy {}, service NPC {:X}, routed NPC {:X}", pRole, m_leaderId,
+                 m_mirrorOpen ? "open" : "closed", m_busy, m_leftByPlayer, m_leftWhileBusy, m_serviceFormId.load(std::memory_order_relaxed), m_routedFormId);
+    spdlog::info("[PartyDialogue] Snapshot: {}, speaker {:X} \"{}\", turn {}, line {} \"{}\", voice ready {}, list shown {}, hide exit {}, selected {}", cSnapshot.InConversation ? "talking" : "not talking",
+                 cSnapshot.SpeakerId, cSnapshot.SpeakerName, cSnapshot.TurnSeq, cSnapshot.LineSeq, cSnapshot.Line, cSnapshot.VoiceReady, cSnapshot.ListShown, cSnapshot.HideExit, cSnapshot.SelectedIndex);
+    spdlog::info("[PartyDialogue] Players [{}], voted [{}], skip [{}]", JoinIds(cSnapshot.Participants), JoinIds(cSnapshot.TopicVoters), JoinIds(cSnapshot.SkipVoters));
+    for (const auto& cTopic : cSnapshot.Topics)
+        spdlog::info("[PartyDialogue]   topic {}: \"{}\" votes {}{}{}", cTopic.Index, cTopic.Text, cTopic.Votes, cTopic.IsNew ? ", new" : "", cTopic.IsService ? ", service" : "");
+    if (m_role == Role::kLeader)
+    {
+        spdlog::info("[PartyDialogue] Leader holds topic {}, holds skip {}, left [{}], speaker form {:X}", m_leaderHoldsTopic, m_leaderHoldsSkip, m_leftPlayers.size(), m_speakerFormId);
+        for (const auto& [cId, cValue] : m_speechcraft)
+            spdlog::info("[PartyDialogue]   player {} Speechcraft {:.2f}", cId, cValue / 100.0);
     }
 }
 

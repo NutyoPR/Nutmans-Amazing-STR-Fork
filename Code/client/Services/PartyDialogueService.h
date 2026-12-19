@@ -98,12 +98,32 @@ struct PartyDialogueService
         // How long the last and the longest vote took, from the leader's list showing to the pick.
         uint64_t LastVoteMs{};
         uint64_t LongestVoteMs{};
+
+        // Profiling. Time spent in OnUpdate, and in the engine hooks' handlers (movie calls, clicks, speech checks).
+        uint64_t Updates{};
+        uint64_t UpdateTotalUs{};
+        uint64_t UpdateMaxUs{};
+        uint64_t HookCalls{};
+        uint64_t HookTotalUs{};
+        uint64_t HookMaxUs{};
+        // Size of the snapshots sent, serialized.
+        uint64_t SnapshotBytesTotal{};
+        uint64_t SnapshotBytesMax{};
+        // Member: from sending a vote to seeing it in the leader's snapshot.
+        uint64_t VoteAcks{};
+        uint64_t VoteAckLastMs{};
+        uint64_t VoteAckMaxMs{};
+        // Member: calls made into the party dialogue menu's movie.
+        uint64_t MirrorInvokes{};
     };
 
     [[nodiscard]] Stats GetStats() const noexcept;
     // What the leader's client last sent, or what a member's last got.
     [[nodiscard]] DialogueSnapshot GetSnapshot() const noexcept;
     [[nodiscard]] bool IsMirrorOpen() const noexcept;
+    [[nodiscard]] const char* GetRoleName() const noexcept;
+    // Writes the whole state to the log, for bug reports.
+    void LogState() const noexcept;
 
 protected:
     void OnUpdate(const UpdateEvent& acEvent) noexcept;
@@ -171,6 +191,26 @@ private:
     [[nodiscard]] bool IsLocalPlayerBusy() const noexcept;
 
     void Reset() noexcept;
+    void LogProfile() noexcept;
+    void TrackVoteAck(const DialogueSnapshot& acSnapshot) noexcept;
+    [[nodiscard]] size_t MeasureSnapshot(const DialogueSnapshot& acSnapshot) noexcept;
+
+    // Adds the time between its construction and destruction to the hook counters. Construct it with m_mutex held.
+    struct HookTimer
+    {
+        explicit HookTimer(Stats& aStats) noexcept
+            : m_stats(aStats)
+            , m_start(Clock::now())
+        {
+        }
+        ~HookTimer() noexcept;
+
+        TP_NOCOPYMOVE(HookTimer);
+
+    private:
+        Stats& m_stats;
+        Clock::time_point m_start;
+    };
 
     World& m_world;
     TransportService& m_transport;
@@ -233,6 +273,13 @@ private:
     bool m_serviceActivatePending{false};
     bool m_serviceStarted{false};
     double m_serviceAge{0.0};
+    // Votes sent and not yet seen in a snapshot: (turn or line, when).
+    std::optional<std::pair<uint32_t, Clock::time_point>> m_topicVoteSent{};
+    std::optional<std::pair<uint32_t, Clock::time_point>> m_skipVoteSent{};
+    // Profiling: the counters at the start of the current window, see LogProfile.
+    Stats m_profileWindowStart{};
+    double m_profileCooldown{0.0};
+    Vector<uint8_t> m_measureBuffer{};
     // Speechcraft last reported, times 100.
     uint32_t m_reportedSpeechcraft{UINT32_MAX};
     double m_speechcraftCooldown{0.0};
