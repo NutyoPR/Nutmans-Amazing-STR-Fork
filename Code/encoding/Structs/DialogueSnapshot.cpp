@@ -28,7 +28,6 @@ void DialogueTopic::Serialize(TiltedPhoques::Buffer::Writer& aWriter) const noex
     Serialization::WriteVarInt(aWriter, Index);
     Serialization::WriteBool(aWriter, IsNew);
     aWriter.WriteBits(Votes, 8);
-    Serialization::WriteBool(aWriter, IsService);
 }
 
 void DialogueTopic::Deserialize(TiltedPhoques::Buffer::Reader& aReader) noexcept
@@ -40,7 +39,6 @@ void DialogueTopic::Deserialize(TiltedPhoques::Buffer::Reader& aReader) noexcept
     uint64_t votes = 0;
     aReader.ReadBits(votes, 8);
     Votes = votes & 0xFF;
-    IsService = Serialization::ReadBool(aReader);
 }
 
 void DialogueSnapshot::Serialize(TiltedPhoques::Buffer::Writer& aWriter) const noexcept

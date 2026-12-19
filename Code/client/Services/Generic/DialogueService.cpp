@@ -82,6 +82,12 @@ DialogueService::ConversationVerdict DialogueService::CheckConversationStart(con
     if (aForceGreet)
         return ConversationVerdict::kLeaderIsGreeted;
 
+    // The member talks to them: with the leader nearby the conversation is the party's from the start, instead of
+    // opening here first (its greeting played on this game, then the leader took over). Player activations only, which
+    // run on the main thread.
+    if (m_world.GetPartyDialogueService().CanMoveToLeader(apSpeaker))
+        return ConversationVerdict::kMovedToLeader;
+
     return ConversationVerdict::kAllow;
 }
 
@@ -90,6 +96,13 @@ void DialogueService::OnConversationRefused(const Actor* apSpeaker, const Conver
     const size_t cIndex = static_cast<size_t>(aVerdict);
     if (!apSpeaker || aVerdict == ConversationVerdict::kAllow || cIndex >= m_lastRefusalTicks.size())
         return;
+
+    // Every press asks the leader: not throttled (the leader's game ignores a request while it's in a conversation).
+    if (aVerdict == ConversationVerdict::kMovedToLeader)
+    {
+        m_world.GetPartyDialogueService().MoveToLeader(apSpeaker);
+        return;
+    }
 
     auto& lastTick = m_lastRefusalTicks[cIndex];
     const uint64_t cNow = GetTickCount64();
