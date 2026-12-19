@@ -448,6 +448,55 @@ bool Actor::IsInFaction(TESFaction* apFaction) const noexcept
     return s_pIsInFaction(this, apFaction);
 }
 
+// The factions are read the way the game collects them before it looks for the actor's vendor faction (37383,
+// 14067ed10 in 1.7.104): the base NPC's factions with a rank other than -1, then ExtraFactionChanges, where rank -1
+// takes the actor out of a faction. The game then also checks the vendor's hours, location and conditions, which only
+// say whether the shop is open now.
+bool Actor::IsVendor() const noexcept
+{
+    const auto* pChanges = Cast<ExtraFactionChanges>(extraData.GetByType(ExtraDataType::Faction));
+
+    const auto findChange = [pChanges](const TESFaction* apFaction) -> const ExtraFactionChanges::Entry*
+    {
+        if (!pChanges)
+            return nullptr;
+
+        for (uint32_t i = 0; i < pChanges->entries.length; ++i)
+        {
+            if (pChanges->entries[i].faction == apFaction)
+                return &pChanges->entries[i];
+        }
+        return nullptr;
+    };
+
+    if (const auto* pNpc = Cast<TESNPC>(baseForm))
+    {
+        const auto& cFactions = pNpc->actorData.factions;
+        for (uint32_t i = 0; i < cFactions.length; ++i)
+        {
+            const TESFaction* pFaction = cFactions[i].faction;
+            if (!pFaction || !(pFaction->factionFlags & TESFaction::kVendorFlag))
+                continue;
+
+            const auto* pChange = findChange(pFaction);
+            if ((pChange ? pChange->rank : cFactions[i].rank) != -1)
+                return true;
+        }
+    }
+
+    if (pChanges)
+    {
+        for (uint32_t i = 0; i < pChanges->entries.length; ++i)
+        {
+            const auto& cEntry = pChanges->entries[i];
+            if (cEntry.faction && (cEntry.faction->factionFlags & TESFaction::kVendorFlag) && cEntry.rank != -1)
+                return true;
+        }
+    }
+
+    return false;
+}
+
 void Actor::SetCriticalStage(uint32_t aStage) noexcept
 {
     PAPYRUS_FUNCTION(void, Actor, SetCriticalStage, int);
