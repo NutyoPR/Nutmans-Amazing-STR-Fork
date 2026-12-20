@@ -11,7 +11,7 @@
 //   has a crown.
 // - the pick in gold with the same sweep, the rest dimmed and the names on the other options fading, before it plays
 // - a small mark before options whose line moves a quest along
-// - under the subtitle, how many asked to skip and the button's icon (their names in gold once someone has)
+// - under the subtitle while a line plays: SKIP, the button's icon and how many asked, as in "SKIP (icon) 1/3"
 //
 // Build: Tools/PartyDialogueOverlay/build.sh (FFDec compiles this into frame 1).
 
@@ -35,7 +35,7 @@ var voteMode = false;     // two or more options and players: a click is a vote,
 var picked = -1;          // topic index the vote picked, shown in gold until it plays
 var players = [];         // {name, hover, vote, idle, leader, self}, in the party's order
 var skipIconName;        // the button icon attached to the menu, see SkipIcon
-var skips = [];           // names of who asked to skip the line
+var skips = [];           // who asked to skip the line (only counted)
 var quest = {};           // topic index -> true for options that move a quest along
 var tags = [];            // a name clip per player
 var lastHover = -2;
@@ -422,51 +422,75 @@ function SkipIcon()
    return menu.STR_SkipIcon.art != undefined ? menu.STR_SkipIcon : undefined;
 }
 
-// While a line plays with two players or more: "1/2 to skip" and the button's icon, the names of who asked in front, in
-// gold once someone has. Run every frame, as a line starting or ending isn't a state update; it only redraws on a change.
+// A small-caps label beside the icon: the subtitle's colour, muted, so it sits behind the line.
+function SkipFormat(aSize)
+{
+   var fmt = NameFormat(aSize);
+   fmt.letterSpacing = 1.5;
+   return fmt;
+}
+
+// While a line plays with two players or more: "SKIP", the button's icon and how many asked ("1/3"), centred under the
+// subtitle. Only the count changes colour (gold once someone asked), so it's what the eye catches. Run every frame, as
+// a line starting or ending isn't a state update; it only redraws on a change.
 function UpdateSkips()
 {
    var sub = menu.SubtitleText;
    var lineUp = (menu.eMenuState == SHOW_GREETING || menu.eMenuState == TOPIC_CLICKED) && sub != undefined && sub.text.length > 1;
-   var text = "";
-   if(lineUp && players.length > 1)
+   var count = lineUp && players.length > 1 ? skips.length + "/" + players.length : "";
+   if(self.skipLabel == undefined)
    {
-      text = (skips.length > 0 ? skips.join(", ") + "  ·  " : "") + skips.length + "/" + players.length + " to skip";
+      MakeText(self,"skipLabel",80,10);
+      MakeText(self,"skipCount",81,10);
+      self.skipLabel.autoSize = "left";
+      self.skipCount.autoSize = "left";
    }
-   if(self.skipText == undefined)
-   {
-      MakeText(self,"skipText",80,Math.round(OptionSize() * 0.72));
-      self.skipText.autoSize = "center";
-   }
-   if(self.skipText.shown == text)
+   if(self.skipCount.shown == count)
    {
       return undefined;
    }
-   self.skipText.shown = text;
-   // The options' size, which the list may only have had since the last update.
-   self.skipText.setNewTextFormat(NameFormat(Math.round(OptionSize() * 0.72)));
-   self.skipText.text = text;
-   self.skipText.textColor = skips.length > 0 ? GOLD : GREY;
+   self.skipCount.shown = count;
 
-   var icon = text != "" ? SkipIcon() : undefined;
+   var shown = count != "";
+   var icon = shown ? SkipIcon() : undefined;
+   self.skipLabel._visible = shown;
+   self.skipCount._visible = shown;
    menu.STR_SkipIcon._visible = icon != undefined;
-   if(sub == undefined)
+   if(!shown || sub == undefined)
    {
       return undefined;
    }
-   var gap = 8;
+
+   // The options' size, which the list may only have had since the last update.
+   var size = Math.round(OptionSize() * 0.62);
+   self.skipLabel.setNewTextFormat(SkipFormat(size));
+   self.skipLabel.text = "SKIP";
+   self.skipLabel.textColor = WHITE;
+   self.skipLabel._alpha = 70;
+   self.skipCount.setNewTextFormat(SkipFormat(size));
+   self.skipCount.text = count;
+   self.skipCount.textColor = skips.length > 0 ? GOLD : WHITE;
+   self.skipCount._alpha = skips.length > 0 ? 100 : 70;
+
+   var gap = Math.round(size * 0.5);
    var iconWidth = 0;
    if(icon != undefined)
    {
-      icon.art._height = self.skipText._height * 0.9;
+      icon.art._height = self.skipLabel.textHeight * 1.1;
       icon.art._xscale = icon.art._yscale;
       iconWidth = icon.art._width + gap;
    }
-   self.skipText._x = sub._x + (sub._width - self.skipText._width - iconWidth) / 2;
-   self.skipText._y = sub._y + sub.textHeight + 10;
+   var width = self.skipLabel._width + gap + iconWidth + self.skipCount._width;
+   var x = sub._x + (sub._width - width) / 2;
+   var y = sub._y + sub.textHeight + 10;
+   self.skipLabel._x = x;
+   self.skipLabel._y = y;
+   self.skipCount._x = x + self.skipLabel._width + gap + iconWidth;
+   self.skipCount._y = y;
    if(icon != undefined)
    {
-      var pt = {x:self.skipText._x + self.skipText._width + gap,y:self.skipText._y + self.skipText._height * 0.05};
+      // Centred on the text's line.
+      var pt = {x:x + self.skipLabel._width + gap,y:y + (self.skipLabel._height - icon.art._height) / 2};
       self.localToGlobal(pt);
       menu.globalToLocal(pt);
       var bounds = icon.art.getBounds(icon);
