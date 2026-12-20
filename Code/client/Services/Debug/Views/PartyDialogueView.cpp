@@ -60,7 +60,7 @@ void DebugService::DrawPartyDialogueView()
                 ImGui::TableSetupColumn("Index");
                 ImGui::TableSetupColumn("Topic");
                 ImGui::TableSetupColumn("Votes");
-                ImGui::TableSetupColumn("Kind");
+                ImGui::TableSetupColumn("Selected by");
                 ImGui::TableHeadersRow();
                 for (const auto& cTopic : cSnapshot.Topics)
                 {

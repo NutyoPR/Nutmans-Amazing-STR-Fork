@@ -15,10 +15,7 @@ struct DialogueVoteRequest final : ClientMessage
         kTopic = 0,
         // Asks to skip line Seq.
         kSkip = 1,
-        // Closed the menu: stop waiting for this player.
-        kLeave = 2,
-        // Wants back in after leaving.
-        kJoin = 3,
+        // 2 and 3 were leaving and rejoining the conversation: members now stay in until it ends.
         // Opens a conversation with NPC Value (server id) on the leader's game, see the client service.
         kStartConversation = 4,
         // The member's Speechcraft (Value, times 100), for the party's speech checks.

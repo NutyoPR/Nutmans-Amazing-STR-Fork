@@ -38,8 +38,7 @@ constexpr double kSpeechcraftInterval = 1.0;
 constexpr double kProfileInterval = 60.0;
 // Room to serialize a snapshot in to measure it.
 constexpr size_t kMeasureBufferSize = 1 << 16;
-// How long a service conversation the player asked for may take to start.
-// Quests of type None with at least this many stages are story quests, see ClassifyQuest.
+// Quests of type None with at least this many stages are story quests, see IsStoryQuest.
 constexpr uint32_t kStoryStageCount = 5;
 constexpr double kBusyInterval = 0.5;
 // How long the leader's game gets to open a conversation a member asked for before the member is told it didn't.
@@ -72,29 +71,19 @@ constexpr const char* kBusyMenus[] = {"Dialogue Menu",    "BarterMenu", "GiftMen
                                       "Lockpicking Menu", "Book Menu",  "Journal Menu", "MapMenu",       "Console",       "Loading Menu",  "Sleep/Wait Menu",
                                       "Crafting Menu",    "TweenMenu",  "StatsMenu",    "FavoritesMenu", "LevelUp Menu",  "RaceSex Menu",  "MessageBoxMenu"};
 
-enum class TopicKind : uint8_t
-{
-    // Small talk: voted on in the party's conversation, fine in a member's own.
-    kGeneric,
-    // Moves a member's conversation to the leader's game.
-    kStory,
-    // Shops, training, banks: never voted on, played on the game of whoever picks it.
-    kService,
-};
-
-// What a topic is, from its quest. Checked against Enderal's data (Skyrim.esm and Forgotten Stories): main, guild and
-// side quests (types 1, 3, 4, 5, 8) own the story topics; Miscellaneous (6) owns MerchantDialogue, BankSystem,
-// GenericDialogue and the like. Type None (0) mixes both: the story quests among them (MQ09, MQ10a, NQ05, NQ06, NQ26)
-// have 5 to 18 stages, the small-talk and companion quests (ArkGenericDialogue, JesparDialogue...) 4 at most. NQ20 (2
-// stages) is the one story quest this misses.
-TopicKind ClassifyQuest(const TESQuest* apQuest) noexcept
+// Whether a topic of this quest moves the story along, so a member's conversation goes to the leader's game. Checked
+// against Enderal's data (Skyrim.esm and Forgotten Stories): main, guild and side quests (types 1, 3, 4, 5, 8) own the
+// story topics; Miscellaneous (6) owns MerchantDialogue, BankSystem, GenericDialogue and the like. Type None (0) mixes
+// both: the story quests among them (MQ09, MQ10a, NQ05, NQ06, NQ26) have 5 to 18 stages, the small-talk and companion
+// quests (ArkGenericDialogue, JesparDialogue...) 4 at most. NQ20 (2 stages) is the one story quest this misses.
+bool IsStoryQuest(const TESQuest* apQuest) noexcept
 {
     if (!apQuest)
-        return TopicKind::kGeneric;
+        return false;
 
     switch (apQuest->type)
     {
-    case TESQuest::Type::Miscellaneous: return TopicKind::kService;
+    case TESQuest::Type::Miscellaneous: return false;
     case TESQuest::Type::None:
     {
         uint32_t stages = 0;
@@ -103,32 +92,36 @@ TopicKind ClassifyQuest(const TESQuest* apQuest) noexcept
             if (pStage)
                 ++stages;
         }
-        return stages >= kStoryStageCount ? TopicKind::kStory : TopicKind::kGeneric;
+        return stages >= kStoryStageCount;
     }
-    default: return TopicKind::kStory;
+    default: return true;
     }
 }
 
-// The kind of each topic the dialogue menu shows, by the menu's topic index.
-Vector<std::pair<uint32_t, TopicKind>> ReadTopicKinds() noexcept
+// How many of the topics the dialogue menu shows are story topics, and how many it shows.
+std::pair<uint32_t, uint32_t> CountStoryTopics() noexcept
 {
-    Vector<std::pair<uint32_t, TopicKind>> kinds;
+    uint32_t story = 0;
+    uint32_t shown = 0;
 
     const MenuTopicManager* pManager = MenuTopicManager::Get();
     if (!pManager || !pManager->pOptions)
-        return kinds;
+        return {story, shown};
 
     const auto* pEntry = &pManager->pOptions->entry;
     if (pManager->skipFirstOption)
         pEntry = pEntry->next;
 
-    for (uint32_t index = 0; pEntry && pEntry->data; pEntry = pEntry->next, ++index)
+    for (; pEntry && pEntry->data; pEntry = pEntry->next)
     {
-        if (!pEntry->data->hidden)
-            kinds.emplace_back(index, ClassifyQuest(pEntry->data->parentQuest));
+        if (pEntry->data->hidden)
+            continue;
+        ++shown;
+        if (IsStoryQuest(pEntry->data->parentQuest))
+            ++story;
     }
 
-    return kinds;
+    return {story, shown};
 }
 
 const char* GetName(const Actor* apActor) noexcept
@@ -661,11 +654,6 @@ void PartyDialogueService::OnNotifyDialogueVote(const NotifyDialogueVote& acMess
             NoticeLocked(fmt::format("{} wants to skip, waiting for {}.", cName, MissingNamesLocked(m_snapshot.SkipVoters)).c_str());
         spdlog::info("[PartyDialogue] Line {}: {} asked to skip", m_snapshot.LineSeq, cName);
         break;
-    case DialogueVoteRequest::kLeave:
-    case DialogueVoteRequest::kJoin:
-        // Members stay in until the conversation ends; a client that still sends these is ignored.
-        spdlog::info("[PartyDialogue] Ignored {}'s request to {} the conversation", cName, acMessage.VoteKind == DialogueVoteRequest::kLeave ? "leave" : "rejoin");
-        return;
     case DialogueVoteRequest::kStartConversation:
     {
         const auto cEntity = Utils::FindEntityByServerId(acMessage.Value);
@@ -1240,7 +1228,7 @@ void PartyDialogueService::UpdateMember(const double aDelta, const bool aMirrorO
         {
             spdlog::info("[PartyDialogue] The leader's game didn't open the conversation with {:X}", m_moveRequestFormId);
             const char* pName = GetName(Cast<Actor>(TESForm::GetById(m_moveRequestFormId)));
-            PostToChat({String(fmt::format("The party leader can't talk to {} right now.", pName ? pName : "them").c_str())});
+            PostToChat({String(fmt::format("The party leader can't talk to {} right now.", pName).c_str())});
             m_moveRequestFormId = 0;
         }
     }
@@ -1337,7 +1325,7 @@ void PartyDialogueService::ApplyToMirror(const bool aFull) noexcept
     };
     const uint32_t cLocalId = m_transport.GetLocalPlayerId();
 
-    // Everything is drawn as the leader's menu draws it; the votes are in the chat.
+    // Everything is drawn as the leader's menu draws it; the votes are drawn by the overlay, see BuildOverlayState.
     if (aFull || snapshot.SpeakerName != cShown.SpeakerName)
     {
         const GFxValue cName = MakeString(snapshot.SpeakerName);
@@ -1446,11 +1434,11 @@ void PartyDialogueService::OnMirrorTopicClicked(const uint32_t aTopicIndex) noex
 {
     // The turn on screen, which the clicked index belongs to: the leader's newer snapshot may not be shown yet, and its
     // turn would make this a pick in a list the player hasn't seen (the leader drops it as stale instead).
-    const uint32_t turn = m_shownSnapshot.TurnSeq;
+    const uint32_t cTurn = m_shownSnapshot.TurnSeq;
 
-    spdlog::info("[PartyDialogue] Picked topic {} for turn {}", aTopicIndex, turn);
-    m_topicVoteSent.emplace(turn, Clock::now());
-    SendVote(DialogueVoteRequest::kTopic, turn, aTopicIndex);
+    spdlog::info("[PartyDialogue] Picked topic {} for turn {}", aTopicIndex, cTurn);
+    m_topicVoteSent.emplace(cTurn, Clock::now());
+    SendVote(DialogueVoteRequest::kTopic, cTurn, aTopicIndex);
 }
 
 void PartyDialogueService::OnMirrorHover(const int32_t aTopicIndex) noexcept
@@ -1607,14 +1595,20 @@ void PartyDialogueService::LoadQuestLinesLocked() noexcept
                 continue;
 
             const std::string cPlugin = line.substr(0, cSpace);
-            const uint32_t cLocal = static_cast<uint32_t>(std::strtoul(line.c_str() + cSpace + 1, nullptr, 16));
+            char* pEnd = nullptr;
+            const unsigned long cLocal = std::strtoul(line.c_str() + cSpace + 1, &pEnd, 16);
+            if (pEnd == line.c_str() + cSpace + 1 || *pEnd != '\0' || cLocal > 0xFFFFFF)
+            {
+                spdlog::warn("[PartyDialogue] Skipped quest line \"{}\" in {}: not a plugin name and a form id", line, cPath.filename().string());
+                continue;
+            }
             const Mod* pMod = pMods->GetByName(cPlugin.c_str());
             if (!pMod || !pMod->IsLoaded())
             {
                 ++unloaded;
                 continue;
             }
-            m_questLines.insert(pMod->GetFormId(cLocal));
+            m_questLines.insert(pMod->GetFormId(static_cast<uint32_t>(cLocal)));
             ++lines;
         }
         spdlog::info("[PartyDialogue] Quest lines: {} from {} ({} of plugins not loaded)", lines, cPath.filename().string(), unloaded);
@@ -1631,7 +1625,7 @@ void PartyDialogueService::MarkQuestTopicsLocked(Vector<DialogueTopic>& aTopics)
     if (!pManager || !pManager->pOptions)
         return;
 
-    // Counted as the menu's topicIndex counts them, see ReadTopicKinds.
+    // Counted as the menu's topicIndex counts them: every entry, after the first if the menu skips it.
     const auto* pEntry = &pManager->pOptions->entry;
     if (pManager->skipFirstOption)
         pEntry = pEntry->next;
@@ -1704,11 +1698,11 @@ void PartyDialogueService::PlayOnOverlay(void* apMovie, const uint32_t aTopicInd
 void PartyDialogueService::OnMirrorSkip() noexcept
 {
     // The line on screen, as for topics.
-    const uint32_t line = m_shownSnapshot.LineSeq;
+    const uint32_t cLine = m_shownSnapshot.LineSeq;
 
     spdlog::info("[PartyDialogue] Asked to skip line {}", line);
-    m_skipVoteSent.emplace(line, Clock::now());
-    SendVote(DialogueVoteRequest::kSkip, line, 0);
+    m_skipVoteSent.emplace(cLine, Clock::now());
+    SendVote(DialogueVoteRequest::kSkip, cLine, 0);
 }
 
 void PartyDialogueService::OnMirrorClosed() noexcept
@@ -1817,19 +1811,9 @@ void PartyDialogueService::CheckLocalConversation() noexcept
         return;
     }
 
-    uint32_t story = 0, service = 0, generic = 0;
-    for (const auto& [cIndex, cKind] : ReadTopicKinds())
-    {
-        switch (cKind)
-        {
-        case TopicKind::kStory: ++story; break;
-        case TopicKind::kService: ++service; break;
-        default: ++generic; break;
-        }
-    }
-
-    spdlog::info("[PartyDialogue] Own conversation with {:X}: {} story, {} service, {} other topics", pNpc->formID, story, service, generic);
-    if (story == 0)
+    const auto [cStory, cShown] = CountStoryTopics();
+    spdlog::info("[PartyDialogue] Own conversation with {:X}: {} of {} topics are story topics", pNpc->formID, cStory, cShown);
+    if (cStory == 0)
         return;
 
     const auto cServerId = FindServerId(m_world, pNpc->formID);
