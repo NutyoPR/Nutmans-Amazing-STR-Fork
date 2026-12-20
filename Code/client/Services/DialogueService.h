@@ -53,6 +53,8 @@ struct DialogueService
     [[nodiscard]] bool IsPartyMember() const noexcept { return m_isPartyMember.load(std::memory_order_relaxed); }
     // True if the party leader is in a conversation with this local NPC. Safe from any thread.
     [[nodiscard]] bool IsLeaderTalkingTo(uint32_t aFormId) const noexcept;
+    // Conversations the party never shares or moves: shopkeepers, and other players' characters. Safe from any thread.
+    [[nodiscard]] static bool IsPrivateConversation(const Actor* apSpeaker) noexcept;
 
 protected:
     void OnUpdate(const UpdateEvent& acEvent) noexcept;
