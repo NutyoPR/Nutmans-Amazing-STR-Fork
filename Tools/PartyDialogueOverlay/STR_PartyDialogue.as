@@ -1,9 +1,17 @@
 // STR_PartyDialogue.swf: the party's layer over the dialogue menu (DialogueMenu.swf), on the leader's game and in the
 // members' party dialogue menu alike. PartyDialogueService loads it into _root.DialogueMenu_mc.STR_Party and calls
-// STR_Update (the votes and who's on which option) and STR_Play (the menu's side of playing the option the party settled
-// on: the click animation; the game plays the topic itself); it reports the option this player is on through the menu's
-// TopicClicked callback with a second argument, which the game's handler ignores (it takes exactly one). The menu itself is left as it is: tags and dots are drawn inside the list's entry
-// clips, so they move, fade and scroll with them.
+// STR_Update (who is on and who confirmed which option) and STR_Play (the menu's side of playing the option the party
+// settled on: the click animation; the game plays the topic itself). It reports to the game through the menu's
+// TopicClicked callback with a second argument, which the game's handler ignores (it takes exactly one): the option
+// this player is on ("STR_Hover"), whether they went idle ("STR_Idle"), and log lines ("STR_Log:...").
+//
+// What it shows:
+// - each player's name next to the option they're on, white; grey after a while without moving; gold, with a sweep of
+//   light, once they confirm (click) it. Clicking the confirmed option again takes the vote back. The leader's name
+//   has a crown.
+// - the pick in gold with the same sweep, the rest dimmed and the names on the other options fading, before it plays
+// - a small mark before options whose line moves a quest along
+// - the names of who asked to skip, in gold under the subtitle
 //
 // Build: Tools/PartyDialogueOverlay/build.sh (FFDec compiles this into frame 1).
 
@@ -13,58 +21,77 @@ var list = menu.TopicList;
 
 var TOPIC_LIST_SHOWN = 1; // DialogueMenu.eMenuState
 var TOPIC_CLICKED = 2;
-var GOLD = 0xD4AF5F;      // the option the vote picked
-var DIM = 0x4A4A4A;       // the others meanwhile
+
+var WHITE = 0xF2EEE6;
+var GREY = 0x77736C;
+var GOLD = 0xD9B55E;
+var DIM = 0x4A4A4A;
+var QUEST_MARK = 0xCFC6A8;
+var IDLE_MS = 5000;
+var NAME_FONT = "$EverywhereFont";
 
 var voteMode = false;     // two or more options and players: a click is a vote, the list stays up
-var votes = {};           // topic index -> "<font color>name</font>  ..." of who voted for it
-var hovers = {};          // topic index -> colors of the other players on it
 var picked = -1;          // topic index the vote picked, shown in gold until it plays
+var players = [];         // {name, hover, vote, idle, leader, self}, in the party's order
+var skips = [];           // names of who asked to skip the line
+var quest = {};           // topic index -> true for options that move a quest along
+var tags = [];            // a name clip per player
 var lastHover = -2;
+var lastMouseX = 0;
+var lastMouseY = 0;
+var lastActive = getTimer();
+var localIdle = false;
+var lastFrame = getTimer();
+var pickSheen = undefined;
 
-// "M|mode|picked", then "V|topic|rrggbb|name" per vote and "H|topic|rrggbb" per other player's selection.
+function Report(aNumber, aTag)
+{
+   gfx.io.GameDelegate.call("TopicClicked",[aNumber,aTag]);
+}
+
+// "M|voting|picked", "P|name|hover|vote|idle|leader|self" per player, "S|name" per skip, "Q|topic" per quest option.
 function STR_Update(aState)
 {
    var lines = String(aState).split("\n");
    var head = lines[0].split("|");
    voteMode = head[1] == "1";
    var newPicked = Number(head[2]);
-   if(newPicked != picked)
-   {
-      if(newPicked >= 0 && menu.eMenuState == TOPIC_LIST_SHOWN)
-      {
-         // Scrolled into view; the gold is drawn by Draw.
-         list.SetSelectedTopic(newPicked);
-      }
-      else if(picked >= 0)
-      {
-         // Back to the menu's own colors.
-         list.UpdateList();
-      }
-      picked = newPicked;
-   }
-   votes = {};
-   hovers = {};
+   players = [];
+   skips = [];
+   quest = {};
    var i = 1;
    while(i < lines.length)
    {
       var f = lines[i].split("|");
-      if(f[0] == "V")
+      if(f[0] == "P")
       {
-         votes[f[1]] = (votes[f[1]] == undefined ? "" : votes[f[1]] + "   ") + "<font color=\'#" + f[2] + "\'>" + f[3] + "</font>";
+         players.push({name:f[1],hover:Number(f[2]),vote:Number(f[3]),idle:f[4] == "1",leader:f[5] == "1",self:f[6] == "1"});
       }
-      else if(f[0] == "H")
+      else if(f[0] == "S")
       {
-         if(hovers[f[1]] == undefined)
-         {
-            hovers[f[1]] = new Array();
-         }
-         hovers[f[1]].push(parseInt(f[2],16));
+         skips.push(f[1]);
+      }
+      else if(f[0] == "Q")
+      {
+         quest[f[1]] = true;
       }
       i++;
    }
+   if(newPicked != picked)
+   {
+      if(newPicked >= 0 && menu.eMenuState == TOPIC_LIST_SHOWN)
+      {
+         list.SetSelectedTopic(newPicked);
+         StartPickSheen(newPicked);
+      }
+      else if(picked >= 0)
+      {
+         list.UpdateList();
+      }
+      picked = newPicked;
+   }
    HookClicks();
-   Draw();
+   UpdateSkips();
    return true;
 }
 
@@ -93,7 +120,8 @@ function STR_Play(aTopicIndex)
    return true;
 }
 
-// A vote doesn't play the clicked option's animation: the list stays up with the tags, and another click changes it.
+// A vote doesn't play the clicked option's animation: the list stays up with the names, and another click changes or
+// takes back the vote.
 function HookClicks()
 {
    if(menu.STR_OriginalSelectionClick != undefined)
@@ -103,6 +131,7 @@ function HookClicks()
    menu.STR_OriginalSelectionClick = menu.onSelectionClick;
    menu.onSelectionClick = function()
    {
+      self.Active();
       if(self.picked >= 0)
       {
          // The pick shows: nothing to click until it plays.
@@ -121,6 +150,131 @@ function HookClicks()
    };
 }
 
+function Active()
+{
+   lastActive = getTimer();
+   if(localIdle)
+   {
+      localIdle = false;
+      Report(0,"STR_Idle");
+   }
+}
+
+function NameFormat(aSize)
+{
+   var fmt = new TextFormat();
+   fmt.font = NAME_FONT;
+   fmt.size = aSize;
+   fmt.align = "left";
+   return fmt;
+}
+
+function OptionSize()
+{
+   var e = list.GetClipByIndex(0);
+   var size = e != undefined && e.textField != undefined ? e.textField.getTextFormat().size : undefined;
+   return size > 0 ? size : 22;
+}
+
+function MakeText(aClip, aName, aDepth, aSize)
+{
+   aClip.createTextField(aName,aDepth,0,0,10,10);
+   var tf = aClip[aName];
+   tf.setNewTextFormat(NameFormat(aSize));
+   tf.embedFonts = true;
+   tf.selectable = false;
+   tf.multiline = false;
+   tf.wordWrap = false;
+   tf.autoSize = "left";
+   return tf;
+}
+
+function Crown(aClip)
+{
+   aClip.beginFill(0xFFFFFF,100);
+   aClip.moveTo(0,8);
+   aClip.lineTo(0,2);
+   aClip.lineTo(3,5);
+   aClip.lineTo(5.5,0);
+   aClip.lineTo(8,5);
+   aClip.lineTo(11,2);
+   aClip.lineTo(11,8);
+   aClip.lineTo(0,8);
+   aClip.endFill();
+}
+
+// A soft band of light, moved across its mask from left to right.
+function MakeSheen(aParent, aDepth, aWidth, aHeight)
+{
+   var holder = aParent.createEmptyMovieClip("STR_Sheen" + aDepth,aDepth);
+   var band = holder.createEmptyMovieClip("band",1);
+   var w = Math.max(aHeight,18);
+   band.beginGradientFill("linear",[0xFFFFFF,0xFFF6D8,0xFFFFFF],[0,85,0],[0,128,255],{matrixType:"box",x:0,y:0,w:w,h:aHeight,r:0});
+   band.moveTo(0,0);
+   band.lineTo(w,0);
+   band.lineTo(w,aHeight);
+   band.lineTo(0,aHeight);
+   band.lineTo(0,0);
+   band.endFill();
+   band.blendMode = "add";
+   var mask = holder.createEmptyMovieClip("mask",2);
+   mask.beginFill(0,100);
+   mask.moveTo(0,0);
+   mask.lineTo(aWidth,0);
+   mask.lineTo(aWidth,aHeight);
+   mask.lineTo(0,aHeight);
+   mask.lineTo(0,0);
+   mask.endFill();
+   band.setMask(mask);
+   holder.bandWidth = w;
+   holder.width = aWidth;
+   holder.start = getTimer();
+   holder.duration = 550;
+   band._x = - w;
+   return holder;
+}
+
+// True while it's still moving.
+function StepSheen(aSheen)
+{
+   if(aSheen == undefined)
+   {
+      return false;
+   }
+   var t = (getTimer() - aSheen.start) / aSheen.duration;
+   if(t >= 1)
+   {
+      aSheen.removeMovieClip();
+      return false;
+   }
+   aSheen.band._x = - aSheen.bandWidth + t * (aSheen.width + aSheen.bandWidth);
+   return true;
+}
+
+function MakeTag(aIndex)
+{
+   var tag = self.createEmptyMovieClip("STR_Tag" + aIndex,100 + aIndex);
+   tag.crown = tag.createEmptyMovieClip("crown",1);
+   Crown(tag.crown);
+   tag.tf = MakeText(tag,"tf",2,Math.round(OptionSize() * 0.72));
+   tag.color = WHITE;
+   tag.shownVote = -1;
+   tag._alpha = 0;
+   tag.fade = 0;
+   return tag;
+}
+
+function Mix(aFrom, aTo, aT)
+{
+   var r1 = aFrom >> 16 & 0xFF;
+   var g1 = aFrom >> 8 & 0xFF;
+   var b1 = aFrom & 0xFF;
+   var r = Math.round(r1 + ((aTo >> 16 & 0xFF) - r1) * aT);
+   var g = Math.round(g1 + ((aTo >> 8 & 0xFF) - g1) * aT);
+   var b = Math.round(b1 + ((aTo & 0xFF) - b1) * aT);
+   return r << 16 | g << 8 | b;
+}
+
 function TextLeft(aField)
 {
    var align = aField.getTextFormat().align;
@@ -135,21 +289,44 @@ function TextLeft(aField)
    return aField._x + 2;
 }
 
-function Dot(aClip, aX, aY, aRadius, aColor)
+function FirstLineHeight(aField)
 {
-   aClip.beginFill(aColor,90);
-   aClip.moveTo(aX + aRadius,aY);
-   var a = 1;
-   while(a <= 16)
+   var n = aField.numLines != undefined ? aField.numLines : aField.bottomScroll;
+   if(!(n > 0))
    {
-      var t = a * 3.141592653589793 / 8;
-      aClip.lineTo(aX + aRadius * Math.cos(t),aY + aRadius * Math.sin(t));
-      a++;
+      n = 1;
    }
+   return aField.textHeight / n;
+}
+
+// The visible entry clip showing a topic, or undefined.
+function EntryFor(aTopicIndex)
+{
+   var i = 0;
+   while(i < list.iMaxItemsShown)
+   {
+      var e = list.GetClipByIndex(i);
+      if(e != undefined && e._visible && e.itemIndex != undefined && list.EntriesA[e.itemIndex].topicIndex == aTopicIndex)
+      {
+         return e;
+      }
+      i++;
+   }
+   return undefined;
+}
+
+function Diamond(aClip, aX, aY, aRadius, aColor)
+{
+   aClip.beginFill(aColor,85);
+   aClip.moveTo(aX,aY - aRadius);
+   aClip.lineTo(aX + aRadius,aY);
+   aClip.lineTo(aX,aY + aRadius);
+   aClip.lineTo(aX - aRadius,aY);
+   aClip.lineTo(aX,aY - aRadius);
    aClip.endFill();
 }
 
-function Draw()
+function DrawEntries()
 {
    var i = 0;
    while(i < list.iMaxItemsShown)
@@ -157,43 +334,16 @@ function Draw()
       var e = list.GetClipByIndex(i);
       if(e != undefined && e.textField != undefined)
       {
+         if(e.STR_Mark == undefined)
+         {
+            e.createEmptyMovieClip("STR_Mark",16002);
+         }
          var tf = e.textField;
-         if(e.STR_Tag == undefined)
-         {
-            e.createTextField("STR_Tag",16001,0,0,10,10);
-            var fmt = tf.getTextFormat();
-            fmt.size = Math.round((fmt.size > 0 ? fmt.size : 20) * 0.72);
-            fmt.align = "left";
-            e.STR_Tag.setNewTextFormat(fmt);
-            e.STR_Tag.embedFonts = tf.embedFonts;
-            e.STR_Tag.html = true;
-            e.STR_Tag.selectable = false;
-            e.STR_Tag.multiline = false;
-            e.STR_Tag.wordWrap = false;
-            e.STR_Tag.autoSize = "left";
-            e.createEmptyMovieClip("STR_Dots",16002);
-         }
          var entry = e._visible && e.itemIndex != undefined ? list.EntriesA[e.itemIndex] : undefined;
-         var key = entry == undefined ? undefined : String(entry.topicIndex);
-         var html = key != undefined && votes[key] != undefined ? votes[key] : "";
-         if(e.STR_Html != html)
+         e.STR_Mark.clear();
+         if(entry != undefined && quest[String(entry.topicIndex)])
          {
-            e.STR_Tag.htmlText = html;
-            e.STR_Html = html;
-         }
-         var left = TextLeft(tf);
-         e.STR_Tag._x = left + tf.textWidth + 16;
-         e.STR_Tag._y = tf._y + (tf._height - e.STR_Tag._height) / 2;
-         e.STR_Dots.clear();
-         var dots = key != undefined ? hovers[key] : undefined;
-         if(dots != undefined)
-         {
-            var j = 0;
-            while(j < dots.length)
-            {
-               Dot(e.STR_Dots,left - 12 - j * 10,tf._y + tf._height / 2,3.5,dots[j]);
-               j++;
-            }
+            Diamond(e.STR_Mark,TextLeft(tf) - 14,tf._y + 2 + FirstLineHeight(tf) / 2,4,QUEST_MARK);
          }
          if(picked >= 0 && entry != undefined)
          {
@@ -204,18 +354,160 @@ function Draw()
    }
 }
 
-// The option this player is on, while the list is up (-1 when it isn't).
+function StartPickSheen(aTopicIndex)
+{
+   var e = EntryFor(aTopicIndex);
+   if(e == undefined)
+   {
+      return undefined;
+   }
+   var tf = e.textField;
+   var pt = {x:TextLeft(tf),y:tf._y};
+   e.localToGlobal(pt);
+   self.globalToLocal(pt);
+   if(pickSheen != undefined)
+   {
+      pickSheen.removeMovieClip();
+   }
+   pickSheen = MakeSheen(self,90,tf.textWidth + 4,tf.textHeight + 4);
+   pickSheen._x = pt.x;
+   pickSheen._y = pt.y;
+   pickSheen.duration = 600;
+}
+
+function UpdateSkips()
+{
+   if(self.skipText == undefined)
+   {
+      MakeText(self,"skipText",80,Math.round(OptionSize() * 0.72));
+      self.skipText.autoSize = "center";
+   }
+   var sub = menu.SubtitleText;
+   self.skipText.text = skips.length > 0 ? skips.join("     ") : "";
+   self.skipText.textColor = GOLD;
+   if(sub != undefined)
+   {
+      self.skipText._x = sub._x + (sub._width - self.skipText._width) / 2;
+      self.skipText._y = sub._y + sub.textHeight + 10;
+   }
+}
+
+function DrawTags(aDelta)
+{
+   var listUp = menu.eMenuState == TOPIC_LIST_SHOWN || picked >= 0;
+   var listAlpha = menu.TopicListHolder._alpha != undefined ? menu.TopicListHolder._alpha : 100;
+   var row = {};      // topic index -> x where the next name on that option goes
+   var i = 0;
+   while(i < players.length)
+   {
+      var p = players[i];
+      var tag = tags[i];
+      if(tag == undefined)
+      {
+         tag = MakeTag(i);
+         tags[i] = tag;
+      }
+      if(tag.tf.text != p.name)
+      {
+         tag.tf.text = p.name;
+      }
+      var hover = p.self ? (lastHover >= 0 ? lastHover : -1) : p.hover;
+      var idle = p.self ? localIdle : p.idle;
+      var confirmed = p.vote >= 0;
+      var topic = confirmed ? p.vote : hover;
+      var e = listUp && topic >= 0 ? EntryFor(topic) : undefined;
+
+      // Gold when confirmed (with a sweep of light as it turns), grey when idle, white otherwise.
+      if(confirmed && tag.shownVote != p.vote)
+      {
+         if(tag.sheen != undefined)
+         {
+            tag.sheen.removeMovieClip();
+         }
+         tag.sheen = MakeSheen(tag,3,tag.tf._width + 16,tag.tf._height);
+         tag.sheen._x = -14;
+      }
+      tag.shownVote = confirmed ? p.vote : -1;
+      var target = confirmed ? GOLD : (idle ? GREY : WHITE);
+      var rate = target == GREY ? aDelta / 1000 : aDelta / 250;
+      tag.color = Mix(tag.color,target,Math.min(1,rate * 4));
+      if(Math.abs((tag.color & 0xFF) - (target & 0xFF)) < 3)
+      {
+         tag.color = target;
+      }
+      tag.tf.textColor = tag.color;
+      tag.crown._visible = p.leader;
+      new Color(tag.crown).setRGB(tag.color);
+      if(!StepSheen(tag.sheen))
+      {
+         tag.sheen = undefined;
+      }
+
+      // On a pick, the names on the other options fade out.
+      var wantAlpha = e == undefined ? 0 : (picked >= 0 && topic != picked ? 0 : 100);
+      tag.fade += (wantAlpha - tag.fade) * Math.min(1,aDelta / 120);
+      tag._alpha = tag.fade * listAlpha / 100;
+      tag._visible = tag._alpha > 1;
+      if(e != undefined)
+      {
+         var tf = e.textField;
+         var key = String(topic);
+         var pt = {x:TextLeft(tf) + tf.textWidth + 20,y:tf._y + 2 + (FirstLineHeight(tf) - tag.tf._height) / 2};
+         e.localToGlobal(pt);
+         self.globalToLocal(pt);
+         var x = row[key] != undefined ? row[key] : pt.x;
+         var crownWidth = p.leader ? 15 : 0;
+         tag.crown._x = 0;
+         tag.crown._y = (tag.tf._height - 8) / 2;
+         tag.tf._x = crownWidth;
+         tag._x = x;
+         tag._y = pt.y;
+         row[key] = x + crownWidth + tag.tf._width + 14;
+      }
+      i++;
+   }
+   // Players who left the conversation.
+   while(tags.length > players.length)
+   {
+      tags.pop().removeMovieClip();
+   }
+}
+
 this.onEnterFrame = function()
 {
+   var now = getTimer();
+   var delta = Math.min(100,now - self.lastFrame);
+   self.lastFrame = now;
+
    var hover = -1;
-   if(menu.eMenuState == self.TOPIC_LIST_SHOWN && list.selectedEntry != undefined)
+   if(self.menu.eMenuState == self.TOPIC_LIST_SHOWN && self.list.selectedEntry != undefined)
    {
-      hover = list.selectedEntry.topicIndex;
+      hover = self.list.selectedEntry.topicIndex;
    }
    if(hover != self.lastHover)
    {
       self.lastHover = hover;
-      gfx.io.GameDelegate.call("TopicClicked",[hover,"STR_Hover"]);
+      self.Report(hover,"STR_Hover");
+      self.Active();
    }
-   self.Draw();
+   if(_root._xmouse != self.lastMouseX || _root._ymouse != self.lastMouseY)
+   {
+      self.lastMouseX = _root._xmouse;
+      self.lastMouseY = _root._ymouse;
+      self.Active();
+   }
+   if(!self.localIdle && now - self.lastActive > self.IDLE_MS)
+   {
+      self.localIdle = true;
+      self.Report(1,"STR_Idle");
+   }
+
+   self.DrawEntries();
+   self.DrawTags(delta);
+   if(!self.StepSheen(self.pickSheen))
+   {
+      self.pickSheen = undefined;
+   }
 };
+
+Report(0,"STR_Log:loaded; option text size " + OptionSize() + ", names in " + NAME_FONT);

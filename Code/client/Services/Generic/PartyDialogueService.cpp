@@ -22,7 +22,13 @@
 #include <Interface/Menus/DialogueMenu.h>
 #include <Interface/Menus/PartyDialogueMenu.h>
 #include <Interface/UI.h>
+#include <Forms/TESTopicInfo.h>
+#include <Games/TES.h>
 #include <World.h>
+
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
 
 namespace
 {
@@ -56,8 +62,9 @@ constexpr const char* kOverlayPlay = "_root.DialogueMenu_mc.STR_Party.STR_Play";
 // The load is asynchronous: until the overlay answers, it's loaded again this often, this many times.
 constexpr double kOverlayRetrySeconds = 2.0;
 constexpr uint32_t kOverlayMaxLoads = 5;
-// Player colors on the overlay, by place among the players taking part: muted, so the gold pick stands out.
-constexpr const char* kPlayerColors[] = {"8FA3B8", "8FA36B", "B8735A", "D9CCAA", "9A88AD", "6FA3A0", "B07F8C", "A0A0A0"};
+// Lists of the dialogue lines that move a quest along, one "<plugin> <form ID within it>" per line (EnderalAllTogether
+// ships Enderal's, made by its tools/quest_lines.py).
+constexpr const char* kQuestLinesFolder = "Data/SkyrimTogetherReborn/QuestLines";
 
 // Menus of the member's own that keep them out of the leader's conversation while open. All of them are in the
 // game's string table under these names.
@@ -404,6 +411,7 @@ void PartyDialogueService::OnDialogueMenuCall(const char* apMethod, const GFxVal
             return;
         }
 
+        MarkQuestTopicsLocked(topics);
         snapshot.Topics = std::move(topics);
         snapshot.ListShown = false;
         ++snapshot.TurnSeq;
@@ -469,6 +477,19 @@ bool PartyDialogueService::OnLeaderTopicClicked(const uint32_t aTopicIndex, uint
     }
 
     const uint32_t cLocalId = m_transport.GetLocalPlayerId();
+
+    // The option the leader already confirmed: the click takes the vote back.
+    if (const auto cIt = m_topicVotes.find(cLocalId); cIt != m_topicVotes.end() && cIt->second == aTopicIndex)
+    {
+        m_topicVotes.erase(cIt);
+        m_leaderHoldsTopic = false;
+        m_allowClick = true;
+        RefreshVoteListsLocked();
+        m_dirty = true;
+        spdlog::info("[PartyDialogue] Turn {}: leader took back the vote for topic {}", m_snapshot.TurnSeq, aTopicIndex);
+        return false;
+    }
+
     m_topicVotes[cLocalId] = aTopicIndex;
     RefreshVoteListsLocked();
     m_dirty = true;
@@ -547,6 +568,19 @@ void PartyDialogueService::OnNotifyDialogueVote(const NotifyDialogueVote& acMess
         return;
     }
 
+    if (acMessage.VoteKind == DialogueVoteRequest::kIdle)
+    {
+        if (!m_snapshot.InConversation)
+            return;
+        if (acMessage.Value)
+            m_idlePlayers.insert(acMessage.PlayerId);
+        else
+            m_idlePlayers.erase(acMessage.PlayerId);
+        RefreshVoteListsLocked();
+        m_dirty = true;
+        return;
+    }
+
     if (acMessage.VoteKind == DialogueVoteRequest::kHover)
     {
         if (!m_snapshot.InConversation || acMessage.Seq != m_snapshot.TurnSeq)
@@ -584,6 +618,13 @@ void PartyDialogueService::OnNotifyDialogueVote(const NotifyDialogueVote& acMess
             SettlePickLocked(acMessage.Value, false, true);
             spdlog::info("[PartyDialogue] Turn {}: {} picked the only topic, playing it", m_snapshot.TurnSeq, cName);
             return;
+        }
+        // The option they already confirmed: the click takes the vote back.
+        if (const auto cIt = m_topicVotes.find(acMessage.PlayerId); cIt != m_topicVotes.end() && cIt->second == acMessage.Value)
+        {
+            m_topicVotes.erase(cIt);
+            spdlog::info("[PartyDialogue] Turn {}: {} took back the vote for topic {}", m_snapshot.TurnSeq, cName, acMessage.Value);
+            break;
         }
         m_topicVotes[acMessage.PlayerId] = acMessage.Value;
         RefreshVoteListsLocked();
@@ -764,7 +805,7 @@ void PartyDialogueService::UpdateLeader(const double aDelta) noexcept
 
     // The overlay goes in once others take part; it then stays for the menu's life.
     if (request && (request->Snapshot.Participants.size() > 1 || m_overlay.pMovie == pMovie))
-        m_overlayWanted = BuildOverlayState(request->Snapshot);
+        m_overlayWanted = BuildOverlayState(request->Snapshot, m_transport.GetLocalPlayerId());
     if (!m_overlayWanted.empty())
         PushOverlay(pMovie, aDelta);
 
@@ -856,6 +897,7 @@ void PartyDialogueService::EndLeaderConversation() noexcept
         m_topicVotes.clear();
         m_skipVotes.clear();
         m_hovers.clear();
+        m_idlePlayers.clear();
         m_actionDelay = 0.0;
         m_notices.clear();
         m_leaderHoldsTopic = false;
@@ -1061,6 +1103,8 @@ void PartyDialogueService::RefreshVoteListsLocked() noexcept
     }
 
     snapshot.SkipVoters.assign(m_skipVotes.begin(), m_skipVotes.end());
+    snapshot.IdlePlayers.assign(m_idlePlayers.begin(), m_idlePlayers.end());
+    std::sort(snapshot.IdlePlayers.begin(), snapshot.IdlePlayers.end());
 
     std::sort(snapshot.TopicVoters.begin(), snapshot.TopicVoters.end());
     std::sort(snapshot.SkipVoters.begin(), snapshot.SkipVoters.end());
@@ -1248,9 +1292,11 @@ void PartyDialogueService::ApplyToMirror(const bool aFull) noexcept
         return;
 
     DialogueSnapshot snapshot;
+    uint32_t leaderId;
     {
         std::scoped_lock lock(m_mutex);
         snapshot = m_leaderSnapshot;
+        leaderId = m_leaderId;
     }
 
     const DialogueSnapshot& cShown = m_shownSnapshot;
@@ -1325,7 +1371,7 @@ void PartyDialogueService::ApplyToMirror(const bool aFull) noexcept
     }
 
     spdlog::debug("[PartyDialogue] Updated the party dialogue menu: {} (turn {}, line {})", aFull ? "full" : "changes", snapshot.TurnSeq, snapshot.LineSeq);
-    m_overlayWanted = BuildOverlayState(snapshot);
+    m_overlayWanted = BuildOverlayState(snapshot, leaderId);
     m_shownSnapshot = std::move(snapshot);
     m_mirrorPrimed = true;
 }
@@ -1402,58 +1448,168 @@ void PartyDialogueService::OnLeaderHover(const int32_t aTopicIndex) noexcept
     m_dirty = true;
 }
 
-String PartyDialogueService::BuildOverlayState(const DialogueSnapshot& acSnapshot) const noexcept
+String PartyDialogueService::BuildOverlayState(const DialogueSnapshot& acSnapshot, const uint32_t aLeaderId) const noexcept
 {
     const uint32_t cLocalId = m_transport.GetLocalPlayerId();
-    const auto& cPlayers = acSnapshot.Participants;
-    const auto colorOf = [&cPlayers](const uint32_t acId) -> const char*
-    {
-        const auto cIt = std::find(cPlayers.begin(), cPlayers.end(), acId);
-        if (cIt == cPlayers.end())
-            return nullptr;
-        return kPlayerColors[static_cast<size_t>(cIt - cPlayers.begin()) % std::size(kPlayerColors)];
-    };
-    // The tag is HTML in a one-line field; the state's separators can't be in it either.
+    // Plain text in a one-line field, between the state's separators.
     const auto tagName = [this, cLocalId](const uint32_t acId)
     {
         String name;
         for (const char c : GetPlayerName(m_world, acId, cLocalId))
-        {
-            if (c == '<')
-                name += "&lt;";
-            else if (c == '>')
-                name += "&gt;";
-            else if (c == '&')
-                name += "&amp;";
-            else if (c == '|' || c == '\n' || c == '\r')
-                name += ' ';
-            else
-                name += c;
-        }
+            name += c == '|' || c == '\n' || c == '\r' ? ' ' : c;
         return name;
+    };
+    const auto topicOf = [&acSnapshot](const uint32_t acId, const bool acVote) -> int32_t
+    {
+        for (const auto& cTopic : acSnapshot.Topics)
+        {
+            const auto& cIds = acVote ? cTopic.Voters : cTopic.Hovering;
+            if (std::find(cIds.begin(), cIds.end(), acId) != cIds.end())
+                return static_cast<int32_t>(cTopic.Index);
+        }
+        return -1;
     };
 
     // Voting: two options or more and two players or more, and no pick yet. A click is then a vote, and the list stays up.
-    const bool cVoting = cPlayers.size() > 1 && acSnapshot.Topics.size() > 1 && !acSnapshot.PickShown;
+    const bool cParty = acSnapshot.Participants.size() > 1;
+    const bool cVoting = cParty && acSnapshot.Topics.size() > 1 && !acSnapshot.PickShown;
     String state = fmt::format("M|{}|{}", cVoting ? 1 : 0, acSnapshot.PickShown ? acSnapshot.PickedIndex : -1).c_str();
+
+    // Each player's name goes next to the option they confirmed (gold) or are on (white, grey when idle).
+    if (cParty)
+    {
+        for (const uint32_t cId : acSnapshot.Participants)
+        {
+            const bool cIdle = std::find(acSnapshot.IdlePlayers.begin(), acSnapshot.IdlePlayers.end(), cId) != acSnapshot.IdlePlayers.end();
+            state += fmt::format("\nP|{}|{}|{}|{}|{}|{}", tagName(cId), topicOf(cId, false), topicOf(cId, true), cIdle ? 1 : 0, cId == aLeaderId ? 1 : 0, cId == cLocalId ? 1 : 0)
+                         .c_str();
+        }
+
+        for (const uint32_t cId : acSnapshot.SkipVoters)
+            state += fmt::format("\nS|{}", tagName(cId)).c_str();
+    }
 
     for (const auto& cTopic : acSnapshot.Topics)
     {
-        for (const uint32_t cId : cTopic.Voters)
-        {
-            if (const char* pColor = colorOf(cId))
-                state += fmt::format("\nV|{}|{}|{}", cTopic.Index, pColor, tagName(cId)).c_str();
-        }
-        // The player's own selection is the menu's highlight already.
-        for (const uint32_t cId : cTopic.Hovering)
-        {
-            const char* pColor = colorOf(cId);
-            if (cId != cLocalId && pColor)
-                state += fmt::format("\nH|{}|{}", cTopic.Index, pColor).c_str();
-        }
+        if (cTopic.Quest)
+            state += fmt::format("\nQ|{}", cTopic.Index).c_str();
     }
 
     return state;
+}
+
+void PartyDialogueService::OnOverlayReport(const GameDialogueMenu::OverlayReport& acReport, const bool aMirror) noexcept
+{
+    switch (acReport.Type)
+    {
+    case GameDialogueMenu::OverlayReport::kHover: return aMirror ? OnMirrorHover(acReport.Value) : OnLeaderHover(acReport.Value);
+    case GameDialogueMenu::OverlayReport::kIdle: return aMirror ? OnMirrorIdle(acReport.Value != 0) : OnLeaderIdle(acReport.Value != 0);
+    case GameDialogueMenu::OverlayReport::kLog:
+        spdlog::info("[PartyDialogue] Overlay in the {}: {}", aMirror ? "party menu" : "dialogue menu", acReport.pText ? acReport.pText : "");
+        return;
+    default: return;
+    }
+}
+
+void PartyDialogueService::OnLeaderIdle(const bool aIdle) noexcept
+{
+    std::scoped_lock lock(m_mutex);
+    if (m_role != Role::kLeader || !m_snapshot.InConversation)
+        return;
+
+    const uint32_t cLocalId = m_transport.GetLocalPlayerId();
+    if (aIdle)
+        m_idlePlayers.insert(cLocalId);
+    else
+        m_idlePlayers.erase(cLocalId);
+    RefreshVoteListsLocked();
+    m_dirty = true;
+}
+
+void PartyDialogueService::OnMirrorIdle(const bool aIdle) noexcept
+{
+    if (aIdle == m_idleSent)
+        return;
+
+    m_idleSent = aIdle;
+    DialogueVoteRequest request{};
+    request.VoteKind = DialogueVoteRequest::kIdle;
+    request.Value = aIdle ? 1 : 0;
+    m_transport.Send(request);
+}
+
+void PartyDialogueService::LoadQuestLinesLocked() noexcept
+{
+    if (m_questLinesLoaded)
+        return;
+    m_questLinesLoaded = true;
+
+    const ModManager* pMods = ModManager::Get();
+    if (!pMods)
+        return;
+
+    std::error_code error;
+    std::filesystem::directory_iterator it(kQuestLinesFolder, error);
+    const std::filesystem::directory_iterator cEnd{};
+    for (; !error && it != cEnd; it.increment(error))
+    {
+        const auto& cPath = it->path();
+        if (cPath.extension() != ".txt")
+            continue;
+
+        std::ifstream file(cPath);
+        std::string line;
+        uint32_t lines = 0;
+        uint32_t unloaded = 0;
+        while (std::getline(file, line))
+        {
+            while (!line.empty() && (line.back() == '\r' || line.back() == ' '))
+                line.pop_back();
+            const size_t cSpace = line.find_last_of(' ');
+            if (line.empty() || line[0] == '#' || cSpace == std::string::npos)
+                continue;
+
+            const std::string cPlugin = line.substr(0, cSpace);
+            const uint32_t cLocal = static_cast<uint32_t>(std::strtoul(line.c_str() + cSpace + 1, nullptr, 16));
+            const Mod* pMod = pMods->GetByName(cPlugin.c_str());
+            if (!pMod || !pMod->IsLoaded())
+            {
+                ++unloaded;
+                continue;
+            }
+            m_questLines.insert(pMod->GetFormId(cLocal));
+            ++lines;
+        }
+        spdlog::info("[PartyDialogue] Quest lines: {} from {} ({} of plugins not loaded)", lines, cPath.filename().string(), unloaded);
+    }
+}
+
+void PartyDialogueService::MarkQuestTopicsLocked(Vector<DialogueTopic>& aTopics) noexcept
+{
+    LoadQuestLinesLocked();
+    if (m_questLines.empty())
+        return;
+
+    const MenuTopicManager* pManager = MenuTopicManager::Get();
+    if (!pManager || !pManager->pOptions)
+        return;
+
+    // Counted as the menu's topicIndex counts them, see ReadTopicKinds.
+    const auto* pEntry = &pManager->pOptions->entry;
+    if (pManager->skipFirstOption)
+        pEntry = pEntry->next;
+
+    for (uint32_t index = 0; pEntry && pEntry->data; pEntry = pEntry->next, ++index)
+    {
+        const TESTopicInfo* pInfo = pEntry->data->topicInfo;
+        if (!pInfo || !m_questLines.count(pInfo->formID))
+            continue;
+        for (auto& topic : aTopics)
+        {
+            if (topic.Index == index)
+                topic.Quest = true;
+        }
+    }
 }
 
 void PartyDialogueService::PushOverlay(void* apMovie, const double aDelta) noexcept
@@ -1931,6 +2087,7 @@ void PartyDialogueService::Reset() noexcept
         m_topicVotes.clear();
         m_skipVotes.clear();
         m_hovers.clear();
+        m_idlePlayers.clear();
         m_actionDelay = 0.0;
         m_leaderHoldsTopic = false;
         m_leaderHoldsSkip = false;
@@ -1957,6 +2114,7 @@ void PartyDialogueService::Reset() noexcept
     m_overlay = {};
     m_overlayWanted.clear();
     m_hoverSent = {0, UINT32_MAX};
+    m_idleSent = false;
     m_reportedSpeechcraft = UINT32_MAX;
     m_speechcraftCooldown = 0.0;
     m_routedFormId = 0;

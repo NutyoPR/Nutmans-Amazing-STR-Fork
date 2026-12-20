@@ -16,6 +16,10 @@ struct NotifyDialogueSnapshot;
 struct NotifyDialogueVote;
 struct GFxValue;
 struct Actor;
+namespace GameDialogueMenu
+{
+struct OverlayReport;
+}
 
 /**
  * @brief Lets the whole party take part in the leader's conversations.
@@ -66,12 +70,11 @@ struct PartyDialogueService
     // False holds the skip back for the vote.
     [[nodiscard]] bool OnLeaderSkip() noexcept;
 
-    // Leader, from the party overlay in the dialogue menu: the option the leader's selection is on, or -1.
-    void OnLeaderHover(int32_t aTopicIndex) noexcept;
+    // From the party overlay: the leader's own dialogue menu (aMirror false) or the member's party menu.
+    void OnOverlayReport(const GameDialogueMenu::OverlayReport& acReport, bool aMirror) noexcept;
 
     // Member, from PartyDialogueMenu's callbacks.
     void OnMirrorTopicClicked(uint32_t aTopicIndex) noexcept;
-    void OnMirrorHover(int32_t aTopicIndex) noexcept;
     void OnMirrorSkip() noexcept;
     void OnMirrorClosed() noexcept;
 
@@ -203,7 +206,17 @@ private:
 
     // The party overlay (STR_PartyDialogue.swf) in a dialogue menu's movie: the leader's own menu or the member's party
     // menu. Its state is one string (see the .swf's source, Tools/PartyDialogueOverlay).
-    [[nodiscard]] String BuildOverlayState(const DialogueSnapshot& acSnapshot) const noexcept;
+    [[nodiscard]] String BuildOverlayState(const DialogueSnapshot& acSnapshot, uint32_t aLeaderId) const noexcept;
+    // Overlay reports, by where they come from.
+    void OnLeaderHover(int32_t aTopicIndex) noexcept;
+    void OnLeaderIdle(bool aIdle) noexcept;
+    void OnMirrorHover(int32_t aTopicIndex) noexcept;
+    void OnMirrorIdle(bool aIdle) noexcept;
+    // Marks the topics whose line moves a quest along, from the dialogue menu's options (the game holds their lock while
+    // it fills the menu, which is when this runs).
+    void MarkQuestTopicsLocked(Vector<DialogueTopic>& aTopics) noexcept;
+    // Reads Data/SkyrimTogetherReborn/QuestLines/*.txt once: "<plugin> <form ID within it>" per line.
+    void LoadQuestLinesLocked() noexcept;
     // Loads the overlay into apMovie if it isn't there, and sends it m_overlayWanted when that changed. Main thread.
     void PushOverlay(void* apMovie, double aDelta) noexcept;
     // Plays the pick on the menu as a click would (its animation); the game plays the topic itself.
@@ -257,6 +270,10 @@ private:
     TiltedPhoques::Set<uint32_t> m_skipVotes{};
     // Topic index each player's selection is on this turn, by player id.
     Map<uint32_t, uint32_t> m_hovers{};
+    TiltedPhoques::Set<uint32_t> m_idlePlayers{};
+    // Form IDs of the lines that move a quest along.
+    TiltedPhoques::Set<uint32_t> m_questLines{};
+    bool m_questLinesLoaded{false};
     // Seconds before m_pendingAction runs (a pick is shown in gold first).
     double m_actionDelay{0.0};
     // The leader clicked and the click is held for the vote.
@@ -324,6 +341,7 @@ private:
     String m_overlayWanted{};
     // Member: the option the player's selection is on, as last sent (turn, topic index).
     std::pair<uint32_t, uint32_t> m_hoverSent{0, UINT32_MAX};
+    bool m_idleSent{false};
     // Speechcraft last reported, times 100.
     uint32_t m_reportedSpeechcraft{UINT32_MAX};
     double m_speechcraftCooldown{0.0};

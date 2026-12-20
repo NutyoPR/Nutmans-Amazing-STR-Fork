@@ -33,12 +33,25 @@ void InvokeMovie(void* apMovieView, const char* apMethod, const GFxValue* apArgs
 // the object it's a member of. False if there's no such function (yet).
 bool InvokePath(void* apMovieView, const char* apPath, const GFxValue* apArgs, uint32_t aCount) noexcept;
 
-// The party dialogue overlay (GameFiles/Skyrim/Interface/STR_PartyDialogue.swf) reports the option the player's selection
-// is on with a TopicClicked call of two arguments, (topic index or -1, kHoverTag); the game's TopicClicked takes exactly
-// one and ignores it.
-inline constexpr const char* kHoverTag = "STR_Hover";
-// The topic index, or -1 for none, when apArgs is such a report.
-[[nodiscard]] std::optional<int32_t> ReadHoverReport(const FxDelegateArgs* apArgs) noexcept;
+// The party dialogue overlay (GameFiles/Skyrim/Interface/STR_PartyDialogue.swf) reports to the game with TopicClicked
+// calls of two arguments, (number, tag): the game's TopicClicked takes exactly one and ignores them.
+struct OverlayReport
+{
+    enum Kind : uint8_t
+    {
+        // The option the player's selection is on (a topic index), or -1 while the list isn't up.
+        kHover,
+        // 1 when the player hasn't moved or clicked for a while, 0 when they do again.
+        kIdle,
+        // A line for the log (the overlay's own diagnostics).
+        kLog,
+    };
+
+    Kind Type{};
+    int32_t Value{};
+    const char* pText{};
+};
+[[nodiscard]] std::optional<OverlayReport> ReadOverlayReport(const FxDelegateArgs* apArgs) noexcept;
 
 // Plays a topic or skips the current line as if the player had clicked it now, bypassing the hooks.
 // Main thread only. False if the menu isn't open.

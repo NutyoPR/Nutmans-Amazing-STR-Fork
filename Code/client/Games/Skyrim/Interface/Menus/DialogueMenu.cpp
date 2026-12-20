@@ -89,8 +89,8 @@ void HookInvoke(void* apMovieView, const char* apMethod, FxResponseArgsBase& aAr
 
 void HookTopicClicked(const FxDelegateArgs* apArgs)
 {
-    if (const auto cHover = GameDialogueMenu::ReadHoverReport(apArgs))
-        return World::Get().GetPartyDialogueService().OnLeaderHover(*cHover);
+    if (const auto cReport = GameDialogueMenu::ReadOverlayReport(apArgs))
+        return World::Get().GetPartyDialogueService().OnOverlayReport(*cReport, false);
 
     if (t_bypass || !apArgs || apArgs->numArgs != 1 || !apArgs->pArgs || apArgs->pArgs[0].GetType() != GFxValue::kNumber)
         return RealTopicClicked(apArgs);
@@ -159,17 +159,31 @@ bool InvokePath(void* apMovieView, const char* apPath, const GFxValue* apArgs, u
     return s_movieInvoke.Get()(apMovieView, apPath, apArgs, aCount);
 }
 
-std::optional<int32_t> ReadHoverReport(const FxDelegateArgs* apArgs) noexcept
+std::optional<OverlayReport> ReadOverlayReport(const FxDelegateArgs* apArgs) noexcept
 {
     if (!apArgs || apArgs->numArgs != 2 || !apArgs->pArgs || apArgs->pArgs[0].GetType() != GFxValue::kNumber || apArgs->pArgs[1].GetType() != GFxValue::kString)
         return std::nullopt;
 
     const char* pTag = apArgs->pArgs[1].GetString();
-    if (!pTag || std::strcmp(pTag, kHoverTag) != 0)
+    if (!pTag)
         return std::nullopt;
 
-    const double cIndex = apArgs->pArgs[0].value.number;
-    return cIndex < 0.0 ? -1 : static_cast<int32_t>(cIndex);
+    const double cNumber = apArgs->pArgs[0].value.number;
+    OverlayReport report{};
+    report.Value = cNumber < 0.0 ? -1 : static_cast<int32_t>(cNumber);
+    if (std::strcmp(pTag, "STR_Hover") == 0)
+        report.Type = OverlayReport::kHover;
+    else if (std::strcmp(pTag, "STR_Idle") == 0)
+        report.Type = OverlayReport::kIdle;
+    else if (std::strncmp(pTag, "STR_Log:", 8) == 0)
+    {
+        report.Type = OverlayReport::kLog;
+        report.pText = pTag + 8;
+    }
+    else
+        return std::nullopt;
+
+    return report;
 }
 
 bool PlayTopic(const uint32_t aTopicIndex) noexcept

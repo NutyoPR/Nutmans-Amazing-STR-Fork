@@ -20,7 +20,10 @@ struct MenuTopicManager
         const char* text;              // 0x00 BSString
         uint8_t pad8[0x28 - 0x8];
         struct TESQuest* parentQuest;  // 0x28
-        uint8_t pad30[0x4A - 0x30];
+        // The line the option plays: the option's constructor (1405ed830 in 1.7.104) stores it here, reads its said flag
+        // (+0x3A) for the option's "new" and builds the responses from it.
+        struct TESTopicInfo* topicInfo; // 0x30
+        uint8_t pad38[0x4A - 0x38];
         bool hidden;                   // 0x4A
     };
 
@@ -36,6 +39,7 @@ struct MenuTopicManager
 };
 
 static_assert(offsetof(MenuTopicManager::DialogueOption, parentQuest) == 0x28);
+static_assert(offsetof(MenuTopicManager::DialogueOption, topicInfo) == 0x30);
 static_assert(offsetof(MenuTopicManager::DialogueOption, hidden) == 0x4A);
 static_assert(offsetof(MenuTopicManager, skipFirstOption) == 0xB7);
 
