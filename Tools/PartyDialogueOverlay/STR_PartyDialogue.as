@@ -11,7 +11,7 @@
 //   has a crown.
 // - the pick in gold with the same sweep, the rest dimmed and the names on the other options fading, before it plays
 // - a small mark before options whose line moves a quest along
-// - the names of who asked to skip, in gold under the subtitle
+// - under the subtitle, how many asked to skip and the button for it (their names in gold once someone has)
 //
 // Build: Tools/PartyDialogueOverlay/build.sh (FFDec compiles this into frame 1).
 
@@ -21,6 +21,7 @@ var list = menu.TopicList;
 
 var TOPIC_LIST_SHOWN = 1; // DialogueMenu.eMenuState
 var TOPIC_CLICKED = 2;
+var SHOW_GREETING = 0;
 
 var WHITE = 0xF2EEE6;
 var GREY = 0x77736C;
@@ -393,18 +394,43 @@ function StartPickSheen(aTopicIndex)
    pickSheen.duration = 600;
 }
 
+// The button that skips a line: a click on PC, the confirm button on a gamepad (DialogueMenu.onItemSelect).
+function SkipButton()
+{
+   var platform = menu.ExitButton.CurrentPlatform;
+   if(platform == 3 || platform == 5)
+   {
+      return "X";
+   }
+   return platform == 1 || platform == 2 || platform == 4 ? "A" : "M1";
+}
+
+// While a line plays with two players or more: "M1 to skip", then "Name  ·  1/2 to skip  ·  M1" in gold once someone
+// asked. Run every frame, as the line starting and ending isn't a state update; the field only changes with its text.
 function UpdateSkips()
 {
+   var sub = menu.SubtitleText;
+   var lineUp = (menu.eMenuState == SHOW_GREETING || menu.eMenuState == TOPIC_CLICKED) && sub != undefined && sub.text.length > 1;
+   var text = "";
+   if(lineUp && players.length > 1)
+   {
+      text = skips.length > 0 ? skips.join(", ") + "  ·  " + skips.length + "/" + players.length + " to skip  ·  " + SkipButton() : SkipButton() + " to skip";
+   }
    if(self.skipText == undefined)
    {
       MakeText(self,"skipText",80,Math.round(OptionSize() * 0.72));
       self.skipText.autoSize = "center";
+      self.skipText.shown = undefined;
    }
-   var sub = menu.SubtitleText;
+   if(self.skipText.shown == text)
+   {
+      return undefined;
+   }
+   self.skipText.shown = text;
    // The options' size, which the list may only have had since the last update.
    self.skipText.setNewTextFormat(NameFormat(Math.round(OptionSize() * 0.72)));
-   self.skipText.text = skips.length > 0 ? skips.join("     ") : "";
-   self.skipText.textColor = GOLD;
+   self.skipText.text = text;
+   self.skipText.textColor = skips.length > 0 ? GOLD : GREY;
    if(sub != undefined)
    {
       self.skipText._x = sub._x + (sub._width - self.skipText._width) / 2;
@@ -528,6 +554,7 @@ this.onEnterFrame = function()
 
    self.DrawEntries();
    self.DrawTags(delta);
+   self.UpdateSkips();
    if(!self.StepSheen(self.pickSheen))
    {
       self.pickSheen = undefined;
