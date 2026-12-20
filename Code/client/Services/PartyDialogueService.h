@@ -44,9 +44,9 @@ struct OverlayReport;
  * in the .cpp), the member is told the leader needs to be there.
  *
  * Taking part means being within kRange of the NPC: in the same worldspace outdoors, or in the same cell and on about
- * the same floor indoors. Once in, a member stays in until the conversation ends or they leave the party: they can't
- * close the menu, and walking away doesn't drop them. A member who arrives mid-conversation gets the latest snapshot,
- * which is the whole state.
+ * the same floor indoors. Once in, a member stays in until the conversation ends or they leave the party, and walking
+ * away doesn't drop them. Tab only steps out of the menu for a few seconds (to move in a scene, say); it then opens
+ * again. A member who arrives mid-conversation, or comes back, gets the latest snapshot, which is the whole state.
  *
  * The DialogueMenu hooks can run off the main thread, so the shared state is behind m_mutex, which is never held while
  * calling into the game (the game can call the hooks back).
@@ -78,6 +78,9 @@ struct PartyDialogueService
     void OnMirrorTopicClicked(uint32_t aTopicIndex) noexcept;
     void OnMirrorSkip() noexcept;
     void OnMirrorClosed() noexcept;
+    // Member, Cancel (Tab) in the party menu: the menu goes away for a few seconds so the player can move (in a scene,
+    // say), then opens again while the leader's conversation goes on. The player still takes part meanwhile.
+    void OnMirrorStepOut() noexcept;
 
     // Leader, from the GetActorValue condition hook: replaces the player's Speechcraft with the party's average while
     // the game checks dialogue conditions with others taking part. The real skill is never changed. Safe from any
@@ -326,6 +329,8 @@ private:
     // time, the player is told.
     uint32_t m_moveRequestFormId{0};
     Clock::time_point m_moveRequestedAt{};
+    // Until when the party menu stays closed after the player stepped out of it (OnMirrorStepOut).
+    Clock::time_point m_stepOutUntil{};
     // Votes sent and not yet seen in a snapshot: (turn or line, when).
     std::optional<std::pair<uint32_t, Clock::time_point>> m_topicVoteSent{};
     std::optional<std::pair<uint32_t, Clock::time_point>> m_skipVoteSent{};

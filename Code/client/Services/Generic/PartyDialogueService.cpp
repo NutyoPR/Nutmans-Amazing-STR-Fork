@@ -47,6 +47,8 @@ constexpr uint64_t kMoveRequestTimeoutMs = 3000;
 
 // How long the UI gets to open or take down the menu before we ask again or force it.
 constexpr double kMirrorRequestTimeout = 2.0;
+// How long a member who stepped out of the party menu (Tab) has before it opens again.
+constexpr auto kStepOutGrace = std::chrono::seconds(5);
 
 // How long a vote's pick shows in gold on every menu before it plays.
 constexpr double kPickShowSeconds = 0.6;
@@ -1255,8 +1257,14 @@ void PartyDialogueService::UpdateMember(const double aDelta, const bool aMirrorO
 
     const bool cListed = snapshot.InConversation && Contains(snapshot.Participants, cLocalId);
 
-    // The player stays in the conversation until it ends; another menu of theirs only delays the party's menu.
-    const bool cWantMirror = cListed && (cMirrorOpen || !m_busy);
+    // A step out (Tab) lasts for this conversation only.
+    if (!snapshot.InConversation)
+        m_stepOutUntil = {};
+    const bool cSteppedOut = Clock::now() < m_stepOutUntil;
+
+    // The player stays in the conversation until it ends. Stepping out closes the menu for a few seconds, and another
+    // menu of theirs delays the party's menu until it closes.
+    const bool cWantMirror = cListed && !cSteppedOut && (cMirrorOpen || !m_busy);
     m_mirrorRequestAge += aDelta;
 
     if (cWantMirror && !cMirrorOpen)
@@ -1281,7 +1289,8 @@ void PartyDialogueService::UpdateMember(const double aDelta, const bool aMirrorO
             m_mirrorRequestAge = 0.0;
             if (auto* pMenu = PartyDialogueMenu::Get())
                 pMenu->Invoke(GameDialogueMenu::kStartHideMenu);
-            spdlog::info("[PartyDialogue] Closing the party dialogue menu ({})", snapshot.InConversation ? "no longer taking part" : "the conversation ended");
+            const char* pReason = !snapshot.InConversation ? "the conversation ended" : cSteppedOut ? "stepped out for a few seconds" : "no longer taking part";
+            spdlog::info("[PartyDialogue] Closing the party dialogue menu ({})", pReason);
         }
         else if (m_mirrorRequestAge > kMirrorRequestTimeout)
         {
@@ -1353,7 +1362,7 @@ void PartyDialogueService::ApplyToMirror(const bool aFull) noexcept
 
     if (snapshot.ListShown && (cNewTurn || !cShown.ListShown))
     {
-        // No exit button: members can't leave the leader's conversation.
+        // No exit button: members don't leave the leader's conversation (Tab only steps out for a few seconds).
         const GFxValue cArgs[] = {MakeBool(true), MakeBool(true)};
         invoke(GameDialogueMenu::kShowDialogueList, cArgs, 2);
         // DialogueMenu.as takes a topic click only while bAllowProgress is set; SkipText clears it and only OnVoiceReady
@@ -1721,10 +1730,21 @@ void PartyDialogueService::OnMirrorClosed() noexcept
     if (m_closingMirror)
         return;
 
-    // Cancel is kept from the movie (PartyDialogueMenu::ProcessMessage) and the exit button hidden, so this shouldn't
-    // happen. If it does, the movie fades out and goes away, and UpdateMember opens it again: the player stays in.
+    // Cancel is kept from the movie (PartyDialogueMenu::ProcessMessage steps out instead) and the exit button hidden, so
+    // this shouldn't happen. If it does, the movie fades out and goes away, and UpdateMember opens it again: the player
+    // stays in.
     spdlog::warn("[PartyDialogue] The party dialogue menu asked to close while the conversation goes on; it opens again");
     m_mirrorRequested = false;
+}
+
+void PartyDialogueService::OnMirrorStepOut() noexcept
+{
+    // Once per press: a second Tab while the menu fades out or stays closed doesn't extend the wait.
+    if (m_closingMirror || Clock::now() < m_stepOutUntil)
+        return;
+
+    m_stepOutUntil = Clock::now() + kStepOutGrace;
+    spdlog::info("[PartyDialogue] Stepped out of the party dialogue menu, it opens again in {} s", kStepOutGrace.count());
 }
 
 void PartyDialogueService::SendVote(const uint8_t aKind, const uint32_t aSeq, const uint32_t aValue) noexcept
@@ -2163,6 +2183,7 @@ void PartyDialogueService::Reset() noexcept
 
     m_mirrorRequested = false;
     m_mirrorRequestAge = 0.0;
+    m_stepOutUntil = {};
     m_overlay = {};
     m_overlayWanted.clear();
     m_hoverSent = {0, UINT32_MAX};
