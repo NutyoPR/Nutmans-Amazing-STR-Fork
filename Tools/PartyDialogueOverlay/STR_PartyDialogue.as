@@ -11,7 +11,7 @@
 //   has a crown.
 // - the pick in gold with the same sweep, the rest dimmed and the names on the other options fading, before it plays
 // - a small mark before options whose line moves a quest along
-// - under the subtitle, how many asked to skip and the button for it (their names in gold once someone has)
+// - under the subtitle, how many asked to skip and the button's icon (their names in gold once someone has)
 //
 // Build: Tools/PartyDialogueOverlay/build.sh (FFDec compiles this into frame 1).
 
@@ -34,6 +34,7 @@ var NAME_FONT = "$EverywhereFont";
 var voteMode = false;     // two or more options and players: a click is a vote, the list stays up
 var picked = -1;          // topic index the vote picked, shown in gold until it plays
 var players = [];         // {name, hover, vote, idle, leader, self}, in the party's order
+var skipIconName;        // the button icon attached to the menu, see SkipIcon
 var skips = [];           // names of who asked to skip the line
 var quest = {};           // topic index -> true for options that move a quest along
 var tags = [];            // a name clip per player
@@ -394,19 +395,35 @@ function StartPickSheen(aTopicIndex)
    pickSheen.duration = 600;
 }
 
-// The button that skips a line: a click on PC, the confirm button on a gamepad (DialogueMenu.onItemSelect).
-function SkipButton()
+// The icon of the button that skips a line (a click on PC, the confirm button on a gamepad, see
+// DialogueMenu.onItemSelect), from the menu's own library, as its Exit button gets its icon. Enderal's and the vanilla
+// menu have Mouse1 and PS3_A but no 360_A; Veldun's has no mouse icons. Without one there is no prompt, just the count.
+function SkipIconName()
 {
    var platform = menu.ExitButton.CurrentPlatform;
    if(platform == 3 || platform == 5)
    {
-      return "X";
+      return "PS3_A";
    }
-   return platform == 1 || platform == 2 || platform == 4 ? "A" : "M1";
+   return platform == 1 || platform == 2 || platform == 4 ? "360_A" : "Mouse1";
 }
 
-// While a line plays with two players or more: "M1 to skip", then "Name  ·  1/2 to skip  ·  M1" in gold once someone
-// asked. Run every frame, as the line starting and ending isn't a state update; the field only changes with its text.
+// Attached to the menu itself, so attachMovie finds the menu's symbols; this movie's library has none.
+function SkipIcon()
+{
+   var name = SkipIconName();
+   if(skipIconName != name)
+   {
+      skipIconName = name;
+      menu.STR_SkipIcon.removeMovieClip();
+      var holder = menu.createEmptyMovieClip("STR_SkipIcon",menu.getNextHighestDepth());
+      holder.art = holder.attachMovie(name,"art",1);
+   }
+   return menu.STR_SkipIcon.art != undefined ? menu.STR_SkipIcon : undefined;
+}
+
+// While a line plays with two players or more: "1/2 to skip" and the button's icon, the names of who asked in front, in
+// gold once someone has. Run every frame, as a line starting or ending isn't a state update; it only redraws on a change.
 function UpdateSkips()
 {
    var sub = menu.SubtitleText;
@@ -414,13 +431,12 @@ function UpdateSkips()
    var text = "";
    if(lineUp && players.length > 1)
    {
-      text = skips.length > 0 ? skips.join(", ") + "  ·  " + skips.length + "/" + players.length + " to skip  ·  " + SkipButton() : SkipButton() + " to skip";
+      text = (skips.length > 0 ? skips.join(", ") + "  ·  " : "") + skips.length + "/" + players.length + " to skip";
    }
    if(self.skipText == undefined)
    {
       MakeText(self,"skipText",80,Math.round(OptionSize() * 0.72));
       self.skipText.autoSize = "center";
-      self.skipText.shown = undefined;
    }
    if(self.skipText.shown == text)
    {
@@ -431,10 +447,31 @@ function UpdateSkips()
    self.skipText.setNewTextFormat(NameFormat(Math.round(OptionSize() * 0.72)));
    self.skipText.text = text;
    self.skipText.textColor = skips.length > 0 ? GOLD : GREY;
-   if(sub != undefined)
+
+   var icon = text != "" ? SkipIcon() : undefined;
+   menu.STR_SkipIcon._visible = icon != undefined;
+   if(sub == undefined)
    {
-      self.skipText._x = sub._x + (sub._width - self.skipText._width) / 2;
-      self.skipText._y = sub._y + sub.textHeight + 10;
+      return undefined;
+   }
+   var gap = 8;
+   var iconWidth = 0;
+   if(icon != undefined)
+   {
+      icon.art._height = self.skipText._height * 0.9;
+      icon.art._xscale = icon.art._yscale;
+      iconWidth = icon.art._width + gap;
+   }
+   self.skipText._x = sub._x + (sub._width - self.skipText._width - iconWidth) / 2;
+   self.skipText._y = sub._y + sub.textHeight + 10;
+   if(icon != undefined)
+   {
+      var pt = {x:self.skipText._x + self.skipText._width + gap,y:self.skipText._y + self.skipText._height * 0.05};
+      self.localToGlobal(pt);
+      menu.globalToLocal(pt);
+      var bounds = icon.art.getBounds(icon);
+      icon._x = pt.x - bounds.xMin;
+      icon._y = pt.y - bounds.yMin;
    }
 }
 
