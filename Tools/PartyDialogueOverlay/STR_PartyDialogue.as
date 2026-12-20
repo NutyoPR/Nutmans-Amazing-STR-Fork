@@ -11,7 +11,7 @@
 //   has a crown.
 // - the pick in gold with the same sweep, the rest dimmed and the names on the other options fading, before it plays
 // - a small mark before options whose line moves a quest along
-// - under the subtitle while a line plays: SKIP, the button's icon and how many asked, as in "SKIP (icon) 1/3"
+// - under the subtitle while a line plays: "Skip", the button's icon and how many asked, as in "Skip (mouse) 1/3"
 //
 // Build: Tools/PartyDialogueOverlay/build.sh (FFDec compiles this into frame 1).
 
@@ -395,23 +395,62 @@ function StartPickSheen(aTopicIndex)
    pickSheen.duration = 600;
 }
 
-// The icon of the button that skips a line (a click on PC, the confirm button on a gamepad, see
-// DialogueMenu.onItemSelect), from the menu's own library, as its Exit button gets its icon. Enderal's and the vanilla
-// menu have Mouse1 and PS3_A but no 360_A; Veldun's has no mouse icons. Without one there is no prompt, just the count.
-function SkipIconName()
+// The button that skips a line (a click on PC, the confirm button on a gamepad, see DialogueMenu.onItemSelect).
+function IsGamepad()
 {
    var platform = menu.ExitButton.CurrentPlatform;
-   if(platform == 3 || platform == 5)
-   {
-      return "PS3_A";
-   }
-   return platform == 1 || platform == 2 || platform == 4 ? "360_A" : "Mouse1";
+   return platform != undefined && platform != 0;
 }
 
-// Attached to the menu itself, so attachMovie finds the menu's symbols; this movie's library has none.
+// A mouse with its left button filled, drawn like the crown: the game's own mouse art is only an "M1" key.
+function DrawMouse(aClip)
+{
+   var w = 13;
+   var h = 20;
+   var r = w / 2;
+   var split = h * 0.42;
+   aClip.clear();
+   aClip.lineStyle(1.4,WHITE,100);
+   aClip.moveTo(0,r);
+   aClip.curveTo(0,0,r,0);
+   aClip.curveTo(w,0,w,r);
+   aClip.lineTo(w,h - r);
+   aClip.curveTo(w,h,r,h);
+   aClip.curveTo(0,h,0,h - r);
+   aClip.lineTo(0,r);
+   aClip.moveTo(0,split);
+   aClip.lineTo(w,split);
+   aClip.moveTo(r,0);
+   aClip.lineTo(r,split);
+   aClip.lineStyle(undefined);
+   aClip.beginFill(WHITE,100);
+   aClip.moveTo(r,0);
+   aClip.curveTo(0,0,0,r);
+   aClip.lineTo(0,split);
+   aClip.lineTo(r,split);
+   aClip.lineTo(r,0);
+   aClip.endFill();
+}
+
+// The skip button's icon: the mouse on PC; on a gamepad the menu's own art (attached to the menu, as attachMovie looks
+// in the library of the movie a clip belongs to). Enderal's and the vanilla menu have PS3_A but no 360_A; without one
+// there is no icon. Returns the clip to place, or undefined.
 function SkipIcon()
 {
-   var name = SkipIconName();
+   if(!IsGamepad())
+   {
+      menu.STR_SkipIcon._visible = false;
+      if(self.skipMouse == undefined)
+      {
+         self.skipMouse = self.createEmptyMovieClip("skipMouse",82);
+         DrawMouse(self.skipMouse);
+      }
+      self.skipMouse._visible = true;
+      return self.skipMouse;
+   }
+   self.skipMouse._visible = false;
+   var platform = menu.ExitButton.CurrentPlatform;
+   var name = platform == 3 || platform == 5 ? "PS3_A" : "360_A";
    if(skipIconName != name)
    {
       skipIconName = name;
@@ -419,25 +458,34 @@ function SkipIcon()
       var holder = menu.createEmptyMovieClip("STR_SkipIcon",menu.getNextHighestDepth());
       holder.art = holder.attachMovie(name,"art",1);
    }
-   return menu.STR_SkipIcon.art != undefined ? menu.STR_SkipIcon : undefined;
+   if(menu.STR_SkipIcon.art == undefined)
+   {
+      return undefined;
+   }
+   menu.STR_SkipIcon._visible = true;
+   return menu.STR_SkipIcon;
 }
 
-// A small-caps label beside the icon: the subtitle's colour, muted, so it sits behind the line.
-function SkipFormat(aSize)
+// Places an icon with its box at (aX, aY) in this movie's space, wherever the clip lives.
+function PlaceIcon(aIcon, aX, aY)
 {
-   var fmt = NameFormat(aSize);
-   fmt.letterSpacing = 1.5;
-   return fmt;
+   var pt = {x:aX,y:aY};
+   self.localToGlobal(pt);
+   aIcon._parent.globalToLocal(pt);
+   var bounds = aIcon.getBounds(aIcon);
+   aIcon._x = pt.x - bounds.xMin * aIcon._xscale / 100;
+   aIcon._y = pt.y - bounds.yMin * aIcon._yscale / 100;
 }
 
-// While a line plays with two players or more: "SKIP", the button's icon and how many asked ("1/3"), centred under the
-// subtitle. Only the count changes colour (gold once someone asked), so it's what the eye catches. Run every frame, as
-// a line starting or ending isn't a state update; it only redraws on a change.
+// While a line plays with two players or more: "Skip", the button's icon and how many asked ("1/3"), the icon on the
+// subtitle's centre line. Only the count changes colour (gold once someone asked), so it's what the eye catches. Run
+// every frame, as a line starting or ending isn't a state update; it only redraws on a change.
 function UpdateSkips()
 {
    var sub = menu.SubtitleText;
    var lineUp = (menu.eMenuState == SHOW_GREETING || menu.eMenuState == TOPIC_CLICKED) && sub != undefined && sub.text.length > 1;
    var count = lineUp && players.length > 1 ? skips.length + "/" + players.length : "";
+   var key = count + "|" + IsGamepad();
    if(self.skipLabel == undefined)
    {
       MakeText(self,"skipLabel",80,10);
@@ -445,58 +493,57 @@ function UpdateSkips()
       self.skipLabel.autoSize = "left";
       self.skipCount.autoSize = "left";
    }
-   if(self.skipCount.shown == count)
+   if(self.skipCount.shown == key)
    {
       return undefined;
    }
-   self.skipCount.shown = count;
+   self.skipCount.shown = key;
 
    var shown = count != "";
-   var icon = shown ? SkipIcon() : undefined;
    self.skipLabel._visible = shown;
    self.skipCount._visible = shown;
-   menu.STR_SkipIcon._visible = icon != undefined;
-   if(!shown || sub == undefined)
+   var icon = shown ? SkipIcon() : undefined;
+   if(!shown)
    {
+      self.skipMouse._visible = false;
+      menu.STR_SkipIcon._visible = false;
       return undefined;
    }
 
    // The options' size, which the list may only have had since the last update.
    var size = Math.round(OptionSize() * 0.62);
-   self.skipLabel.setNewTextFormat(SkipFormat(size));
-   self.skipLabel.text = "SKIP";
+   self.skipLabel.setNewTextFormat(NameFormat(size));
+   self.skipLabel.text = "Skip";
    self.skipLabel.textColor = WHITE;
    self.skipLabel._alpha = 70;
-   self.skipCount.setNewTextFormat(SkipFormat(size));
+   self.skipCount.setNewTextFormat(NameFormat(size));
    self.skipCount.text = count;
    self.skipCount.textColor = skips.length > 0 ? GOLD : WHITE;
    self.skipCount._alpha = skips.length > 0 ? 100 : 70;
 
-   var gap = Math.round(size * 0.5);
-   var iconWidth = 0;
-   if(icon != undefined)
-   {
-      icon.art._height = self.skipLabel.textHeight * 1.1;
-      icon.art._xscale = icon.art._yscale;
-      iconWidth = icon.art._width + gap;
-   }
-   var width = self.skipLabel._width + gap + iconWidth + self.skipCount._width;
-   var x = sub._x + (sub._width - width) / 2;
+   var gap = Math.round(size * 0.45);
+   var centre = sub._x + sub._width / 2;
    var y = sub._y + sub.textHeight + 10;
-   self.skipLabel._x = x;
+   var lineHeight = self.skipLabel._height;
    self.skipLabel._y = y;
-   self.skipCount._x = x + self.skipLabel._width + gap + iconWidth;
    self.skipCount._y = y;
-   if(icon != undefined)
+   if(icon == undefined)
    {
-      // Centred on the text's line.
-      var pt = {x:x + self.skipLabel._width + gap,y:y + (self.skipLabel._height - icon.art._height) / 2};
-      self.localToGlobal(pt);
-      menu.globalToLocal(pt);
-      var bounds = icon.art.getBounds(icon);
-      icon._x = pt.x - bounds.xMin;
-      icon._y = pt.y - bounds.yMin;
+      var width = self.skipLabel._width + gap + self.skipCount._width;
+      self.skipLabel._x = centre - width / 2;
+      self.skipCount._x = self.skipLabel._x + self.skipLabel._width + gap;
+      return undefined;
    }
+   icon._yscale = 100;
+   icon._xscale = 100;
+   var scale = lineHeight * 0.72 / icon._height * 100;
+   icon._xscale = scale;
+   icon._yscale = scale;
+   icon._alpha = 70;
+   var iconWidth = icon._width;
+   PlaceIcon(icon,centre - iconWidth / 2,y + (lineHeight - icon._height) / 2);
+   self.skipLabel._x = centre - iconWidth / 2 - gap - self.skipLabel._width;
+   self.skipCount._x = centre + iconWidth / 2 + gap;
 }
 
 function DrawTags(aDelta)

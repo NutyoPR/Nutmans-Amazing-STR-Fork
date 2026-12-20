@@ -126,6 +126,8 @@ struct PartyDialogueService
     // What the leader's client last sent, or what a member's last got.
     [[nodiscard]] DialogueSnapshot GetSnapshot() const noexcept;
     [[nodiscard]] bool IsMirrorOpen() const noexcept;
+    // Leader: whether the conversation on screen is the party's (others take part), so its lines need no echo in chat.
+    [[nodiscard]] bool IsSharingConversation() const noexcept;
     // Member: whether a conversation the player starts with apNpc should open on the leader's game instead (the leader is
     // within kRange of them, and the server knows them). Main thread.
     [[nodiscard]] bool CanMoveToLeader(const Actor* apNpc) const noexcept;
@@ -195,8 +197,6 @@ private:
     void NoticeLocked(String aText) noexcept;
     // Ends the turn: votes that come in for it now are stale.
     void CloseTurnLocked() noexcept;
-    // The names of the players taking part who aren't in acVoters, for "waiting for ..." chat lines.
-    [[nodiscard]] String MissingNamesLocked(const Vector<uint32_t>& acVoters) const noexcept;
 
     // Member
     void UpdateMember(double aDelta, bool aMirrorOpen) noexcept;

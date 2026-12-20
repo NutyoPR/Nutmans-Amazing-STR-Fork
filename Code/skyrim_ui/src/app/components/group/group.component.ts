@@ -37,6 +37,8 @@ export class GroupComponent implements OnInit, OnDestroy {
 
   groupMembers$: Observable<(Player & { isOwner: boolean })[]>;
   group$: Observable<Group>;
+  /** Out of the way while a conversation is on screen. */
+  inDialogue$: Observable<boolean>;
   hiddenPlayerIds$ = this.playerUiService.hiddenPlayerIds$;
 
   public isAutoHide = new BehaviorSubject(true);
@@ -59,6 +61,7 @@ export class GroupComponent implements OnInit, OnDestroy {
     this.isAutoHide.next(this.settings.autoHideParty.getValue());
 
     this.group$ = this.groupService.group.asObservable();
+    this.inDialogue$ = this.clientService.inDialogueChange.asObservable();
     this.groupMembers$ = this.groupService.selectMembers().pipe(
       combineLatestWith(this.groupService.group),
       map(([members, group]) => {

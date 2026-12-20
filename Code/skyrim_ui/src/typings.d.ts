@@ -24,6 +24,9 @@ declare namespace SkyrimTogetherTypes {
   /** Player open/close game menu callback */
   type OpeningMenuCallback = (openingMenu: boolean) => void;
 
+  /** A dialogue menu (the game's or the party's) opened or closed */
+  type InDialogueCallback = (inDialogue: boolean) => void;
+
   /** Chat message reception callback */
   type MessageCallback = (
     type: number,
@@ -198,6 +201,12 @@ interface SkyrimTogether {
     callback: SkyrimTogetherTypes.OpeningMenuCallback,
   ): void;
 
+  /** Add listener to when a dialogue menu opens or closes. */
+  on(
+    event: 'setInDialogue',
+    callback: SkyrimTogetherTypes.InDialogueCallback,
+  ): void;
+
   /** Add listener to when a player message is received. */
   on(event: 'message', callback: SkyrimTogetherTypes.MessageCallback): void;
 
@@ -349,6 +358,12 @@ interface SkyrimTogether {
   off(
     event: 'openingMenu',
     callback?: SkyrimTogetherTypes.OpeningMenuCallback,
+  ): void;
+
+  /** Remove listener from when a dialogue menu opens or closes. */
+  off(
+    event: 'setInDialogue',
+    callback?: SkyrimTogetherTypes.InDialogueCallback,
   ): void;
 
   /** Remove listener from when a player message is received. */

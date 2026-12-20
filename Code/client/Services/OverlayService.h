@@ -90,6 +90,7 @@ private:
     void RunDebugDataUpdates() noexcept;
     void RunPlayerHealthUpdates() noexcept;
     void RunServerPingUpdates() noexcept;
+    void RunDialogueUpdates() noexcept;
     void PingServer(uint32_t aId, const std::string& acIp, uint16_t aPort) noexcept;
     void ClosePingSocket() noexcept;
     void ReceiveServerPings() noexcept;
@@ -102,6 +103,8 @@ private:
 
     bool m_active = false;
     bool m_inGame = false;
+    // A dialogue menu was open when the UI was last told, see RunDialogueUpdates.
+    bool m_inDialogue = false;
 
     SOCKET m_pingSocket = INVALID_SOCKET;
     HANDLE m_pingThread = nullptr;

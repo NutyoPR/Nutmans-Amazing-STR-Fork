@@ -2,6 +2,7 @@
   <div
     *ngIf="group$ | async"
     class="group-container"
+    [class.in-dialogue]="inDialogue$ | async"
     [ngStyle]="positionStyle | async"
   >
     <div
