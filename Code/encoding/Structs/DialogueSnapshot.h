@@ -10,7 +10,10 @@ using TiltedPhoques::Vector;
  */
 struct DialogueTopic
 {
-    bool operator==(const DialogueTopic& acRhs) const noexcept { return Text == acRhs.Text && Index == acRhs.Index && IsNew == acRhs.IsNew && Votes == acRhs.Votes; }
+    bool operator==(const DialogueTopic& acRhs) const noexcept
+    {
+        return Text == acRhs.Text && Index == acRhs.Index && IsNew == acRhs.IsNew && Voters == acRhs.Voters && Hovering == acRhs.Hovering;
+    }
     bool operator!=(const DialogueTopic& acRhs) const noexcept { return !operator==(acRhs); }
 
     void Serialize(TiltedPhoques::Buffer::Writer& aWriter) const noexcept;
@@ -20,8 +23,10 @@ struct DialogueTopic
     // The game's topic index, what TopicClicked sends back.
     uint32_t Index{};
     bool IsNew{};
-    // Players who voted for it this turn.
-    uint8_t Votes{};
+    // Players who voted for it this turn (server player ids), shown next to it.
+    Vector<uint32_t> Voters{};
+    // Players whose selection is on it (the option they'd click), shown as a dot in their color.
+    Vector<uint32_t> Hovering{};
 };
 
 /**
@@ -36,7 +41,8 @@ struct DialogueSnapshot
     {
         return InConversation == acRhs.InConversation && SpeakerId == acRhs.SpeakerId && SpeakerName == acRhs.SpeakerName && LineSeq == acRhs.LineSeq && Line == acRhs.Line &&
                VoiceReady == acRhs.VoiceReady && TurnSeq == acRhs.TurnSeq && Topics == acRhs.Topics && SelectedIndex == acRhs.SelectedIndex && ListShown == acRhs.ListShown &&
-               HideExit == acRhs.HideExit && Participants == acRhs.Participants && TopicVoters == acRhs.TopicVoters && SkipVoters == acRhs.SkipVoters;
+               HideExit == acRhs.HideExit && Participants == acRhs.Participants && TopicVoters == acRhs.TopicVoters && SkipVoters == acRhs.SkipVoters && PickSeq == acRhs.PickSeq &&
+               PickedIndex == acRhs.PickedIndex && PickShown == acRhs.PickShown;
     }
     bool operator!=(const DialogueSnapshot& acRhs) const noexcept { return !operator==(acRhs); }
 
@@ -67,6 +73,12 @@ struct DialogueSnapshot
     Vector<uint32_t> TopicVoters{};
     // Players who asked to skip the current line.
     Vector<uint32_t> SkipVoters{};
+    // Bumped for every option the party settles on (a vote's pick, or a single option someone clicked); every menu then
+    // plays PickedIndex (a topic index) as if clicked.
+    uint32_t PickSeq{};
+    int32_t PickedIndex{-1};
+    // A vote's pick: shown in gold for a moment before it plays.
+    bool PickShown{};
     // Chat lines about the votes written since the last snapshot, the same for everyone taking part. Sent once, so
     // not part of the state the comparison looks at.
     Vector<String> Notices{};

@@ -42,11 +42,28 @@ constexpr uint64_t kMoveRequestTimeoutMs = 3000;
 // How long the UI gets to open or take down the menu before we ask again or force it.
 constexpr double kMirrorRequestTimeout = 2.0;
 
+// How long a vote's pick shows in gold on every menu before it plays.
+constexpr double kPickShowSeconds = 0.6;
+// The party overlay, GameFiles/Skyrim/Interface/STR_PartyDialogue.swf (source in Tools/PartyDialogueOverlay), loaded into
+// the dialogue menu's movie (DialogueMenu.swf, the game's own or the party menu's) as a clip of DialogueMenu_mc.
+constexpr const char* kOverlayName = "STR_Party";
+constexpr const char* kOverlayFile = "STR_PartyDialogue.swf";
+constexpr double kOverlayDepth = 20000.0;
+constexpr const char* kOverlayCreate = "_root.DialogueMenu_mc.createEmptyMovieClip";
+constexpr const char* kOverlayLoad = "_root.DialogueMenu_mc.STR_Party.loadMovie";
+constexpr const char* kOverlayUpdate = "_root.DialogueMenu_mc.STR_Party.STR_Update";
+constexpr const char* kOverlayPlay = "_root.DialogueMenu_mc.STR_Party.STR_Play";
+// The load is asynchronous: until the overlay answers, it's loaded again this often, this many times.
+constexpr double kOverlayRetrySeconds = 2.0;
+constexpr uint32_t kOverlayMaxLoads = 5;
+// Player colors on the overlay, by place among the players taking part: muted, so the gold pick stands out.
+constexpr const char* kPlayerColors[] = {"8FA3B8", "8FA36B", "B8735A", "D9CCAA", "9A88AD", "6FA3A0", "B07F8C", "A0A0A0"};
+
 // Menus of the member's own that keep them out of the leader's conversation while open. All of them are in the
 // game's string table under these names.
-constexpr const char* kBusyMenus[] = {"Dialogue Menu",  "BarterMenu", "GiftMenu",    "Training Menu", "ContainerMenu",   "InventoryMenu", "MagicMenu",
-                                      "Lockpicking Menu", "Book Menu", "Journal Menu", "MapMenu",       "Console",         "Loading Menu",  "Sleep/Wait Menu",
-                                      "Crafting Menu",  "TweenMenu",  "StatsMenu",   "FavoritesMenu", "LevelUp Menu",    "RaceSex Menu",  "MessageBoxMenu"};
+constexpr const char* kBusyMenus[] = {"Dialogue Menu",    "BarterMenu", "GiftMenu",     "Training Menu", "ContainerMenu", "InventoryMenu", "MagicMenu",
+                                      "Lockpicking Menu", "Book Menu",  "Journal Menu", "MapMenu",       "Console",       "Loading Menu",  "Sleep/Wait Menu",
+                                      "Crafting Menu",    "TweenMenu",  "StatsMenu",    "FavoritesMenu", "LevelUp Menu",  "RaceSex Menu",  "MessageBoxMenu"};
 
 enum class TopicKind : uint8_t
 {
@@ -391,6 +408,7 @@ void PartyDialogueService::OnDialogueMenuCall(const char* apMethod, const GFxVal
         snapshot.ListShown = false;
         ++snapshot.TurnSeq;
         m_topicVotes.clear();
+        m_hovers.clear();
         m_leaderHoldsTopic = false;
         m_skipVotes.clear();
         m_leaderHoldsSkip = false;
@@ -432,11 +450,21 @@ bool PartyDialogueService::OnLeaderTopicClicked(const uint32_t aTopicIndex, uint
 
     // Alone, or a single option: play it as the game would. A single option is anyone's to click, the leader's or a
     // member's (see OnNotifyDialogueVote); two or more are voted on.
+    // The pick is showing before it plays: nothing to change any more.
+    if (m_pendingAction.Type == LeaderAction::kPlayTopic)
+    {
+        spdlog::info("[PartyDialogue] Turn {}: leader clicked while the pick shows, ignored", m_snapshot.TurnSeq);
+        return false;
+    }
+
     const DialogueTopic* pTopic = FindTopicLocked(aTopicIndex);
     if (m_snapshot.Participants.size() <= 1 || m_snapshot.Topics.size() == 1)
     {
         ++m_stats.TopicsPlayed;
         CloseTurnLocked();
+        // The members' menus play the click too.
+        if (m_snapshot.Participants.size() > 1)
+            SettlePickLocked(aTopicIndex, false, false);
         return true;
     }
 
@@ -445,13 +473,15 @@ bool PartyDialogueService::OnLeaderTopicClicked(const uint32_t aTopicIndex, uint
     RefreshVoteListsLocked();
     m_dirty = true;
 
+    // The last vote: the pick shows in gold first, then UpdateLeader plays it.
     if (HasEveryoneVotedLocked(m_snapshot.TopicVoters))
     {
-        aPlayIndex = PickTopicLocked();
+        m_leaderHoldsTopic = false;
         ++m_stats.TopicsPlayed;
         RecordVoteTimeLocked();
+        SettlePickLocked(PickTopicLocked(), true, true);
         CloseTurnLocked();
-        return true;
+        return false;
     }
 
     NoticeLocked(
@@ -460,7 +490,8 @@ bool PartyDialogueService::OnLeaderTopicClicked(const uint32_t aTopicIndex, uint
             .c_str());
     m_leaderHoldsTopic = true;
     m_allowClick = true;
-    spdlog::info("[PartyDialogue] Turn {}: leader picked topic {}, waiting for {} more", m_snapshot.TurnSeq, aTopicIndex, m_snapshot.Participants.size() - m_snapshot.TopicVoters.size());
+    spdlog::info(
+        "[PartyDialogue] Turn {}: leader picked topic {}, waiting for {} more", m_snapshot.TurnSeq, aTopicIndex, m_snapshot.Participants.size() - m_snapshot.TopicVoters.size());
     return false;
 }
 
@@ -476,7 +507,7 @@ bool PartyDialogueService::OnLeaderSkip() noexcept
 
     // A click while the pick or the skip is held changes nothing: the line plays once everyone has picked or asked to
     // skip. The leader never goes ahead alone (the playtest's double clicks forced picks nobody meant).
-    if (m_leaderHoldsTopic || m_leaderHoldsSkip)
+    if (m_leaderHoldsTopic || m_leaderHoldsSkip || m_pendingAction.Type == LeaderAction::kPlayTopic)
     {
         m_allowClick = true;
         spdlog::info("[PartyDialogue] Turn {}, line {}: leader clicked while waiting for the others, ignored", m_snapshot.TurnSeq, m_snapshot.LineSeq);
@@ -516,6 +547,19 @@ void PartyDialogueService::OnNotifyDialogueVote(const NotifyDialogueVote& acMess
         return;
     }
 
+    if (acMessage.VoteKind == DialogueVoteRequest::kHover)
+    {
+        if (!m_snapshot.InConversation || acMessage.Seq != m_snapshot.TurnSeq)
+            return;
+        if (acMessage.Value == UINT32_MAX)
+            m_hovers.erase(acMessage.PlayerId);
+        else
+            m_hovers[acMessage.PlayerId] = acMessage.Value;
+        RefreshVoteListsLocked();
+        m_dirty = true;
+        return;
+    }
+
     ++m_stats.VotesReceived;
     const String cName = GetPlayerName(m_world, acMessage.PlayerId, m_transport.GetLocalPlayerId());
 
@@ -537,8 +581,7 @@ void PartyDialogueService::OnNotifyDialogueVote(const NotifyDialogueVote& acMess
         {
             ++m_stats.TopicsPlayed;
             CloseTurnLocked();
-            m_pendingAction = {LeaderAction::kPlayTopic, acMessage.Value};
-            m_dirty = true;
+            SettlePickLocked(acMessage.Value, false, true);
             spdlog::info("[PartyDialogue] Turn {}: {} picked the only topic, playing it", m_snapshot.TurnSeq, cName);
             return;
         }
@@ -673,7 +716,19 @@ void PartyDialogueService::UpdateLeader(const double aDelta) noexcept
         std::scoped_lock lock(m_mutex);
         if (m_pendingAction.Type == LeaderAction::kNone)
             m_pendingAction = CheckVotesLocked();
-        action = std::exchange(m_pendingAction, {});
+        if (m_pendingAction.Type != LeaderAction::kNone)
+            m_actionDelay -= aDelta;
+        if (m_pendingAction.Type != LeaderAction::kNone && m_actionDelay <= 0.0)
+        {
+            action = std::exchange(m_pendingAction, {});
+            m_actionDelay = 0.0;
+            // The gold goes and the menus play the pick, with the same snapshot.
+            if (action.Type == LeaderAction::kPlayTopic && m_snapshot.PickShown)
+            {
+                m_snapshot.PickShown = false;
+                m_dirty = true;
+            }
+        }
         allowClick = std::exchange(m_allowClick, false);
         if (m_dirty || !m_notices.empty())
         {
@@ -685,11 +740,15 @@ void PartyDialogueService::UpdateLeader(const double aDelta) noexcept
         }
     }
 
+    IMenu* pMenu = GameDialogueMenu::Get();
+    void* pMovie = pMenu ? pMenu->uiMovie : nullptr;
+
     // Outside the lock: the game calls the hooks back from these.
     switch (action.Type)
     {
     case LeaderAction::kPlayTopic:
         spdlog::info("[PartyDialogue] Playing topic {}", action.TopicIndex);
+        PlayOnOverlay(pMovie, action.TopicIndex);
         if (!GameDialogueMenu::PlayTopic(action.TopicIndex))
             spdlog::warn("[PartyDialogue] Couldn't play topic {}: the dialogue menu is gone", action.TopicIndex);
         break;
@@ -703,14 +762,21 @@ void PartyDialogueService::UpdateLeader(const double aDelta) noexcept
     if (allowClick)
         GameDialogueMenu::AllowClick();
 
+    // The overlay goes in once others take part; it then stays for the menu's life.
+    if (request && (request->Snapshot.Participants.size() > 1 || m_overlay.pMovie == pMovie))
+        m_overlayWanted = BuildOverlayState(request->Snapshot);
+    if (!m_overlayWanted.empty())
+        PushOverlay(pMovie, aDelta);
+
     if (request)
     {
         // The same lines the members get with this snapshot.
         PostToChat(request->Snapshot.Notices);
 
         const size_t cBytes = MeasureSnapshot(request->Snapshot);
-        spdlog::debug("[PartyDialogue] Sending snapshot: turn {}, line {}, {} topics, players [{}], {} bytes", request->Snapshot.TurnSeq, request->Snapshot.LineSeq, request->Snapshot.Topics.size(),
-                      JoinIds(request->Snapshot.Participants), cBytes);
+        spdlog::debug(
+            "[PartyDialogue] Sending snapshot: turn {}, line {}, {} topics, players [{}], {} bytes", request->Snapshot.TurnSeq, request->Snapshot.LineSeq,
+            request->Snapshot.Topics.size(), JoinIds(request->Snapshot.Participants), cBytes);
         m_transport.Send(*request);
     }
 }
@@ -781,12 +847,16 @@ void PartyDialogueService::EndLeaderConversation() noexcept
         // The sequence numbers keep counting, so a late vote can't match the next conversation.
         const uint32_t cTurnSeq = m_snapshot.TurnSeq;
         const uint32_t cLineSeq = m_snapshot.LineSeq;
+        const uint32_t cPickSeq = m_snapshot.PickSeq;
         m_snapshot = {};
         m_snapshot.TurnSeq = cTurnSeq;
         m_snapshot.LineSeq = cLineSeq;
+        m_snapshot.PickSeq = cPickSeq;
 
         m_topicVotes.clear();
         m_skipVotes.clear();
+        m_hovers.clear();
+        m_actionDelay = 0.0;
         m_notices.clear();
         m_leaderHoldsTopic = false;
         m_leaderHoldsSkip = false;
@@ -799,6 +869,10 @@ void PartyDialogueService::EndLeaderConversation() noexcept
         request.Snapshot = m_snapshot;
         ++m_stats.SnapshotsSent;
     }
+
+    // The menu and its overlay are going; the next conversation's start over.
+    m_overlay = {};
+    m_overlayWanted.clear();
 
     m_transport.Send(request);
 }
@@ -844,9 +918,9 @@ PartyDialogueService::LeaderAction PartyDialogueService::CheckVotesLocked() noex
         m_leaderHoldsTopic = false;
         ++m_stats.TopicsPlayed;
         RecordVoteTimeLocked();
-        const uint32_t cPick = PickTopicLocked();
+        SettlePickLocked(PickTopicLocked(), true, true);
         CloseTurnLocked();
-        return {LeaderAction::kPlayTopic, cPick};
+        return m_pendingAction;
     }
 
     if (m_leaderHoldsSkip && HasEveryoneVotedLocked(m_snapshot.SkipVoters))
@@ -914,6 +988,20 @@ uint32_t PartyDialogueService::PickTopicLocked() noexcept
     return cIndex;
 }
 
+void PartyDialogueService::SettlePickLocked(const uint32_t aTopicIndex, const bool aShow, const bool aPlay) noexcept
+{
+    ++m_snapshot.PickSeq;
+    m_snapshot.PickedIndex = static_cast<int32_t>(aTopicIndex);
+    m_snapshot.PickShown = aShow;
+    m_dirty = true;
+
+    if (aPlay)
+    {
+        m_pendingAction = {LeaderAction::kPlayTopic, aTopicIndex};
+        m_actionDelay = aShow ? kPickShowSeconds : 0.0;
+    }
+}
+
 bool PartyDialogueService::HasEveryoneVotedLocked(const Vector<uint32_t>& acVoters) const noexcept
 {
     for (const uint32_t cId : m_snapshot.Participants)
@@ -941,7 +1029,10 @@ void PartyDialogueService::RefreshVoteListsLocked() noexcept
 
     snapshot.TopicVoters.clear();
     for (auto& topic : snapshot.Topics)
-        topic.Votes = 0;
+    {
+        topic.Voters.clear();
+        topic.Hovering.clear();
+    }
 
     for (const auto& [cPlayerId, cIndex] : m_topicVotes)
     {
@@ -949,8 +1040,24 @@ void PartyDialogueService::RefreshVoteListsLocked() noexcept
         for (auto& topic : snapshot.Topics)
         {
             if (topic.Index == cIndex)
-                topic.Votes = static_cast<uint8_t>(std::min<uint32_t>(topic.Votes + 1u, 0xFF));
+                topic.Voters.push_back(cPlayerId);
         }
+    }
+
+    for (const auto& [cPlayerId, cIndex] : m_hovers)
+    {
+        for (auto& topic : snapshot.Topics)
+        {
+            if (topic.Index == cIndex)
+                topic.Hovering.push_back(cPlayerId);
+        }
+    }
+
+    // In player order, so the tags don't swap places as the map's order changes.
+    for (auto& topic : snapshot.Topics)
+    {
+        std::sort(topic.Voters.begin(), topic.Voters.end());
+        std::sort(topic.Hovering.begin(), topic.Hovering.end());
     }
 
     snapshot.SkipVoters.assign(m_skipVotes.begin(), m_skipVotes.end());
@@ -1126,6 +1233,12 @@ void PartyDialogueService::UpdateMember(const double aDelta) noexcept
 
     if (cMirrorOpen && !m_closingMirror && (changed || !m_mirrorPrimed))
         ApplyToMirror(!m_mirrorPrimed);
+
+    if (cMirrorOpen && !m_closingMirror && m_mirrorPrimed)
+    {
+        if (const PartyDialogueMenu* pMenu = PartyDialogueMenu::Get())
+            PushOverlay(pMenu->uiMovie, aDelta);
+    }
 }
 
 void PartyDialogueService::ApplyToMirror(const bool aFull) noexcept
@@ -1156,6 +1269,10 @@ void PartyDialogueService::ApplyToMirror(const bool aFull) noexcept
         const GFxValue cName = MakeString(snapshot.SpeakerName);
         invoke(GameDialogueMenu::kSetSpeakerName, &cName, 1);
     }
+
+    // The party settled on an option: the menu plays it as a click would, unless the player's own click already did.
+    if (!aFull && !snapshot.PickShown && snapshot.PickedIndex >= 0 && (snapshot.PickSeq != cShown.PickSeq || cShown.PickShown))
+        PlayOnOverlay(pMenu->uiMovie, static_cast<uint32_t>(snapshot.PickedIndex));
 
     const bool cNewTurn = aFull || snapshot.TurnSeq != cShown.TurnSeq;
     if (cNewTurn || !IsSameTopicList(snapshot.Topics, cShown.Topics) || snapshot.SelectedIndex != cShown.SelectedIndex)
@@ -1208,6 +1325,7 @@ void PartyDialogueService::ApplyToMirror(const bool aFull) noexcept
     }
 
     spdlog::debug("[PartyDialogue] Updated the party dialogue menu: {} (turn {}, line {})", aFull ? "full" : "changes", snapshot.TurnSeq, snapshot.LineSeq);
+    m_overlayWanted = BuildOverlayState(snapshot);
     m_shownSnapshot = std::move(snapshot);
     m_mirrorPrimed = true;
 }
@@ -1251,6 +1369,143 @@ void PartyDialogueService::OnMirrorTopicClicked(const uint32_t aTopicIndex) noex
     spdlog::info("[PartyDialogue] Picked topic {} for turn {}", aTopicIndex, turn);
     m_topicVoteSent.emplace(turn, Clock::now());
     SendVote(DialogueVoteRequest::kTopic, turn, aTopicIndex);
+}
+
+void PartyDialogueService::OnMirrorHover(const int32_t aTopicIndex) noexcept
+{
+    const uint32_t cTurn = m_shownSnapshot.TurnSeq;
+    const uint32_t cIndex = aTopicIndex < 0 ? UINT32_MAX : static_cast<uint32_t>(aTopicIndex);
+    if (std::make_pair(cTurn, cIndex) == m_hoverSent)
+        return;
+
+    m_hoverSent = {cTurn, cIndex};
+    // Not a vote: left out of the vote counters.
+    DialogueVoteRequest request{};
+    request.VoteKind = DialogueVoteRequest::kHover;
+    request.Seq = cTurn;
+    request.Value = cIndex;
+    m_transport.Send(request);
+}
+
+void PartyDialogueService::OnLeaderHover(const int32_t aTopicIndex) noexcept
+{
+    std::scoped_lock lock(m_mutex);
+    if (m_role != Role::kLeader || !m_snapshot.InConversation)
+        return;
+
+    const uint32_t cLocalId = m_transport.GetLocalPlayerId();
+    if (aTopicIndex < 0)
+        m_hovers.erase(cLocalId);
+    else
+        m_hovers[cLocalId] = static_cast<uint32_t>(aTopicIndex);
+    RefreshVoteListsLocked();
+    m_dirty = true;
+}
+
+String PartyDialogueService::BuildOverlayState(const DialogueSnapshot& acSnapshot) const noexcept
+{
+    const uint32_t cLocalId = m_transport.GetLocalPlayerId();
+    const auto& cPlayers = acSnapshot.Participants;
+    const auto colorOf = [&cPlayers](const uint32_t acId) -> const char*
+    {
+        const auto cIt = std::find(cPlayers.begin(), cPlayers.end(), acId);
+        if (cIt == cPlayers.end())
+            return nullptr;
+        return kPlayerColors[static_cast<size_t>(cIt - cPlayers.begin()) % std::size(kPlayerColors)];
+    };
+    // The tag is HTML in a one-line field; the state's separators can't be in it either.
+    const auto tagName = [this, cLocalId](const uint32_t acId)
+    {
+        String name;
+        for (const char c : GetPlayerName(m_world, acId, cLocalId))
+        {
+            if (c == '<')
+                name += "&lt;";
+            else if (c == '>')
+                name += "&gt;";
+            else if (c == '&')
+                name += "&amp;";
+            else if (c == '|' || c == '\n' || c == '\r')
+                name += ' ';
+            else
+                name += c;
+        }
+        return name;
+    };
+
+    // Voting: two options or more and two players or more, and no pick yet. A click is then a vote, and the list stays up.
+    const bool cVoting = cPlayers.size() > 1 && acSnapshot.Topics.size() > 1 && !acSnapshot.PickShown;
+    String state = fmt::format("M|{}|{}", cVoting ? 1 : 0, acSnapshot.PickShown ? acSnapshot.PickedIndex : -1).c_str();
+
+    for (const auto& cTopic : acSnapshot.Topics)
+    {
+        for (const uint32_t cId : cTopic.Voters)
+        {
+            if (const char* pColor = colorOf(cId))
+                state += fmt::format("\nV|{}|{}|{}", cTopic.Index, pColor, tagName(cId)).c_str();
+        }
+        // The player's own selection is the menu's highlight already.
+        for (const uint32_t cId : cTopic.Hovering)
+        {
+            const char* pColor = colorOf(cId);
+            if (cId != cLocalId && pColor)
+                state += fmt::format("\nH|{}|{}", cTopic.Index, pColor).c_str();
+        }
+    }
+
+    return state;
+}
+
+void PartyDialogueService::PushOverlay(void* apMovie, const double aDelta) noexcept
+{
+    auto& overlay = m_overlay;
+    if (apMovie != overlay.pMovie)
+    {
+        overlay = {};
+        overlay.pMovie = apMovie;
+    }
+    if (!apMovie || (overlay.Ready && overlay.Sent == m_overlayWanted))
+        return;
+
+    const GFxValue cState = MakeString(m_overlayWanted);
+    if (GameDialogueMenu::InvokePath(apMovie, kOverlayUpdate, &cState, 1))
+    {
+        if (!overlay.Ready)
+            spdlog::info("[PartyDialogue] Party overlay is up (after {} loads)", overlay.Loads);
+        overlay.Ready = true;
+        overlay.Sent = m_overlayWanted;
+        return;
+    }
+
+    overlay.Ready = false;
+    overlay.RetryIn -= aDelta;
+    if (overlay.RetryIn > 0.0 || overlay.Loads > kOverlayMaxLoads)
+        return;
+
+    overlay.RetryIn = kOverlayRetrySeconds;
+    if (++overlay.Loads > kOverlayMaxLoads)
+    {
+        spdlog::warn("[PartyDialogue] The party overlay didn't load ({} is missing from Data/Interface?); the menu works without it", kOverlayFile);
+        return;
+    }
+
+    const String cName = kOverlayName;
+    const String cFile = kOverlayFile;
+    const GFxValue cCreate[] = {MakeString(cName), MakeNumber(kOverlayDepth)};
+    const GFxValue cLoad = MakeString(cFile);
+    const bool cCreated = GameDialogueMenu::InvokePath(apMovie, kOverlayCreate, cCreate, 2);
+    const bool cLoading = GameDialogueMenu::InvokePath(apMovie, kOverlayLoad, &cLoad, 1);
+    spdlog::info("[PartyDialogue] Loading the party overlay, try {}: clip {}, load {}", overlay.Loads, cCreated ? "made" : "failed", cLoading ? "started" : "failed");
+}
+
+void PartyDialogueService::PlayOnOverlay(void* apMovie, const uint32_t aTopicIndex) noexcept
+{
+    if (!apMovie || !m_overlay.Ready || m_overlay.pMovie != apMovie)
+        return;
+
+    const GFxValue cIndex = MakeNumber(aTopicIndex);
+    const bool cPlayed = GameDialogueMenu::InvokePath(apMovie, kOverlayPlay, &cIndex, 1);
+    spdlog::debug("[PartyDialogue] Overlay {} topic {}", cPlayed ? "played" : "didn't play", aTopicIndex);
 }
 
 void PartyDialogueService::OnMirrorSkip() noexcept
@@ -1549,7 +1804,8 @@ void PartyDialogueService::TrackVoteAck(const DialogueSnapshot& acSnapshot) noex
 {
     const uint32_t cLocalId = m_transport.GetLocalPlayerId();
 
-    const auto cAck = [this](std::optional<std::pair<uint32_t, Clock::time_point>>& aSent, const uint32_t acSeq, const Vector<uint32_t>& acVoters, const uint32_t acLocalId, const char* apWhat)
+    const auto cAck =
+        [this](std::optional<std::pair<uint32_t, Clock::time_point>>& aSent, const uint32_t acSeq, const Vector<uint32_t>& acVoters, const uint32_t acLocalId, const char* apWhat)
     {
         if (!aSent)
             return;
@@ -1596,11 +1852,13 @@ void PartyDialogueService::LogProfile() noexcept
         return;
 
     const uint64_t cUpdates = now.Updates - start.Updates;
-    spdlog::info("[PartyDialogue] Profile ({}): update avg {} us (max {} us overall); hooks {} calls, avg {} us (max {} us overall); snapshots {} sent, avg {} bytes (max {}), {} received; "
-                 "votes {} sent, {} received ({} stale); vote ack last {} ms, max {} ms; {} speech checks averaged; {} movie calls into the party menu",
-                 GetRoleName(), Average(now.UpdateTotalUs - start.UpdateTotalUs, cUpdates), now.UpdateMaxUs, cHooks, Average(now.HookTotalUs - start.HookTotalUs, cHooks), now.HookMaxUs, cSent,
-                 Average(now.SnapshotBytesTotal - start.SnapshotBytesTotal, cSent), now.SnapshotBytesMax, cReceived, now.VotesSent - start.VotesSent, now.VotesReceived - start.VotesReceived,
-                 now.StaleVotes - start.StaleVotes, now.VoteAckLastMs, now.VoteAckMaxMs, now.SpeechChecksAveraged - start.SpeechChecksAveraged, now.MirrorInvokes - start.MirrorInvokes);
+    spdlog::info(
+        "[PartyDialogue] Profile ({}): update avg {} us (max {} us overall); hooks {} calls, avg {} us (max {} us overall); snapshots {} sent, avg {} bytes (max {}), {} received; "
+        "votes {} sent, {} received ({} stale); vote ack last {} ms, max {} ms; {} speech checks averaged; {} movie calls into the party menu",
+        GetRoleName(), Average(now.UpdateTotalUs - start.UpdateTotalUs, cUpdates), now.UpdateMaxUs, cHooks, Average(now.HookTotalUs - start.HookTotalUs, cHooks), now.HookMaxUs,
+        cSent, Average(now.SnapshotBytesTotal - start.SnapshotBytesTotal, cSent), now.SnapshotBytesMax, cReceived, now.VotesSent - start.VotesSent,
+        now.VotesReceived - start.VotesReceived, now.StaleVotes - start.StaleVotes, now.VoteAckLastMs, now.VoteAckMaxMs, now.SpeechChecksAveraged - start.SpeechChecksAveraged,
+        now.MirrorInvokes - start.MirrorInvokes);
 }
 
 const char* PartyDialogueService::GetRoleName() const noexcept
@@ -1624,11 +1882,15 @@ void PartyDialogueService::LogState() const noexcept
     spdlog::info(
         "[PartyDialogue] State: role {}, leader {}, mirror {}, busy {}, routed NPC {:X}, vendor NPC {:X}", pRole, m_leaderId, m_mirrorOpen ? "open" : "closed", m_busy,
         m_routedFormId, m_vendorFormId);
-    spdlog::info("[PartyDialogue] Snapshot: {}, speaker {:X} \"{}\", turn {}, line {} \"{}\", voice ready {}, list shown {}, hide exit {}, selected {}", cSnapshot.InConversation ? "talking" : "not talking",
-                 cSnapshot.SpeakerId, cSnapshot.SpeakerName, cSnapshot.TurnSeq, cSnapshot.LineSeq, cSnapshot.Line, cSnapshot.VoiceReady, cSnapshot.ListShown, cSnapshot.HideExit, cSnapshot.SelectedIndex);
+    spdlog::info(
+        "[PartyDialogue] Snapshot: {}, speaker {:X} \"{}\", turn {}, line {} \"{}\", voice ready {}, list shown {}, hide exit {}, selected {}",
+        cSnapshot.InConversation ? "talking" : "not talking", cSnapshot.SpeakerId, cSnapshot.SpeakerName, cSnapshot.TurnSeq, cSnapshot.LineSeq, cSnapshot.Line,
+        cSnapshot.VoiceReady, cSnapshot.ListShown, cSnapshot.HideExit, cSnapshot.SelectedIndex);
     spdlog::info("[PartyDialogue] Players [{}], voted [{}], skip [{}]", JoinIds(cSnapshot.Participants), JoinIds(cSnapshot.TopicVoters), JoinIds(cSnapshot.SkipVoters));
     for (const auto& cTopic : cSnapshot.Topics)
-        spdlog::info("[PartyDialogue]   topic {}: \"{}\" votes {}{}", cTopic.Index, cTopic.Text, cTopic.Votes, cTopic.IsNew ? ", new" : "");
+        spdlog::info(
+            "[PartyDialogue]   topic {}: \"{}\" voters [{}], on it [{}]{}", cTopic.Index, cTopic.Text, JoinIds(cTopic.Voters), JoinIds(cTopic.Hovering),
+            cTopic.IsNew ? ", new" : "");
     if (m_role == Role::kLeader)
     {
         spdlog::info(
@@ -1660,12 +1922,16 @@ void PartyDialogueService::Reset() noexcept
 
         const uint32_t cTurnSeq = m_snapshot.TurnSeq;
         const uint32_t cLineSeq = m_snapshot.LineSeq;
+        const uint32_t cPickSeq = m_snapshot.PickSeq;
         m_snapshot = {};
         m_snapshot.TurnSeq = cTurnSeq;
         m_snapshot.LineSeq = cLineSeq;
+        m_snapshot.PickSeq = cPickSeq;
         m_dirty = false;
         m_topicVotes.clear();
         m_skipVotes.clear();
+        m_hovers.clear();
+        m_actionDelay = 0.0;
         m_leaderHoldsTopic = false;
         m_leaderHoldsSkip = false;
         m_turnClosed = false;
@@ -1688,6 +1954,9 @@ void PartyDialogueService::Reset() noexcept
 
     m_mirrorRequested = false;
     m_mirrorRequestAge = 0.0;
+    m_overlay = {};
+    m_overlayWanted.clear();
+    m_hoverSent = {0, UINT32_MAX};
     m_reportedSpeechcraft = UINT32_MAX;
     m_speechcraftCooldown = 0.0;
     m_routedFormId = 0;

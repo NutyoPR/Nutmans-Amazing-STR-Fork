@@ -18,6 +18,13 @@
 // CloseMenu and PlaySound. TopicClicked checks pHandler, numArgs == 1 and a number argument, then plays the topic under
 // MenuTopicManager's lock (PlayDialogueOption, 35269). SkipText takes the same lock and skips (35290). Neither reads
 // anything else from the args, so calling them later with args built here is the same as the click.
+//
+// The movie invoke (82665) calls a method registered as an ExternalInterface callback by that name ("call", the one
+// gfx.io.GameDelegate registers) if there is one (140d50f80, then 140d4b180); any other name goes to 140d62f20 ->
+// 140d268e0, which looks the name up as a variable in the movie's root environment (140d27e80, which also yields the
+// object holding it) and calls the function found with that object as "this" (140d26750). That lookup is the one AS2
+// paths go through ("_root.a.b"); that it takes dotted paths is Scaleform's documented Invoke behaviour, not traced
+// further in the binary.
 namespace
 {
 // The args FxDelegate::Invoke gets. Slot 1 of the vtable hands out the values and their count; slot 0 of the values is
@@ -51,8 +58,9 @@ bool IsMirroredCall(const char* apMethod) noexcept
     if (!apMethod)
         return false;
 
-    for (const char* pName : {GameDialogueMenu::kSetSpeakerName, GameDialogueMenu::kShowDialogueText, GameDialogueMenu::kHideDialogueText, GameDialogueMenu::kPopulateDialogueList, GameDialogueMenu::kShowDialogueList,
-                              GameDialogueMenu::kNotifyVoiceReady, GameDialogueMenu::kStartHideMenu})
+    for (const char* pName :
+         {GameDialogueMenu::kSetSpeakerName, GameDialogueMenu::kShowDialogueText, GameDialogueMenu::kHideDialogueText, GameDialogueMenu::kPopulateDialogueList,
+          GameDialogueMenu::kShowDialogueList, GameDialogueMenu::kNotifyVoiceReady, GameDialogueMenu::kStartHideMenu})
     {
         if (std::strcmp(apMethod, pName) == 0)
             return true;
@@ -81,6 +89,9 @@ void HookInvoke(void* apMovieView, const char* apMethod, FxResponseArgsBase& aAr
 
 void HookTopicClicked(const FxDelegateArgs* apArgs)
 {
+    if (const auto cHover = GameDialogueMenu::ReadHoverReport(apArgs))
+        return World::Get().GetPartyDialogueService().OnLeaderHover(*cHover);
+
     if (t_bypass || !apArgs || apArgs->numArgs != 1 || !apArgs->pArgs || apArgs->pArgs[0].GetType() != GFxValue::kNumber)
         return RealTopicClicked(apArgs);
 
@@ -137,6 +148,28 @@ void InvokeMovie(void* apMovieView, const char* apMethod, const GFxValue* apArgs
         values[i + 1] = apArgs[i];
 
     s_movieInvoke.Get()(apMovieView, "call", values.data(), static_cast<uint32_t>(values.size()));
+}
+
+bool InvokePath(void* apMovieView, const char* apPath, const GFxValue* apArgs, uint32_t aCount) noexcept
+{
+    if (!apMovieView || !apPath)
+        return false;
+
+    POINTER_SKYRIMSE(TMovieInvoke, s_movieInvoke, 82665);
+    return s_movieInvoke.Get()(apMovieView, apPath, apArgs, aCount);
+}
+
+std::optional<int32_t> ReadHoverReport(const FxDelegateArgs* apArgs) noexcept
+{
+    if (!apArgs || apArgs->numArgs != 2 || !apArgs->pArgs || apArgs->pArgs[0].GetType() != GFxValue::kNumber || apArgs->pArgs[1].GetType() != GFxValue::kString)
+        return std::nullopt;
+
+    const char* pTag = apArgs->pArgs[1].GetString();
+    if (!pTag || std::strcmp(pTag, kHoverTag) != 0)
+        return std::nullopt;
+
+    const double cIndex = apArgs->pArgs[0].value.number;
+    return cIndex < 0.0 ? -1 : static_cast<int32_t>(cIndex);
 }
 
 bool PlayTopic(const uint32_t aTopicIndex) noexcept

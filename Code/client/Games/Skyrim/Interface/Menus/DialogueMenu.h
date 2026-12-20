@@ -2,6 +2,8 @@
 
 #include <Interface/IMenu.h>
 
+#include <optional>
+
 /**
  * @brief Engine glue for the game's own dialogue menu ("Dialogue Menu"), and for the movie both it and
  * PartyDialogueMenu show.
@@ -27,6 +29,16 @@ inline constexpr const char* kStartHideMenu = "StartHideMenu";               // 
 
 // Calls a method of a dialogue movie the way the game does. apArgs may be null when aCount is 0.
 void InvokeMovie(void* apMovieView, const char* apMethod, const GFxValue* apArgs, uint32_t aCount) noexcept;
+// Calls an ActionScript function of the movie by its path ("_root.DialogueMenu_mc.STR_Party.STR_Update"), with "this"
+// the object it's a member of. False if there's no such function (yet).
+bool InvokePath(void* apMovieView, const char* apPath, const GFxValue* apArgs, uint32_t aCount) noexcept;
+
+// The party dialogue overlay (GameFiles/Skyrim/Interface/STR_PartyDialogue.swf) reports the option the player's selection
+// is on with a TopicClicked call of two arguments, (topic index or -1, kHoverTag); the game's TopicClicked takes exactly
+// one and ignores it.
+inline constexpr const char* kHoverTag = "STR_Hover";
+// The topic index, or -1 for none, when apArgs is such a report.
+[[nodiscard]] std::optional<int32_t> ReadHoverReport(const FxDelegateArgs* apArgs) noexcept;
 
 // Plays a topic or skips the current line as if the player had clicked it now, bypassing the hooks.
 // Main thread only. False if the menu isn't open.

@@ -70,9 +70,9 @@ void DebugService::DrawPartyDialogueView()
                     ImGui::TableNextColumn();
                     ImGui::TextUnformatted(cTopic.Text.c_str());
                     ImGui::TableNextColumn();
-                    ImGui::Text("%u", cTopic.Votes);
+                    ImGui::Text("%zu", cTopic.Voters.size());
                     ImGui::TableNextColumn();
-                    ImGui::Text("%u votes%s", cTopic.Votes, cTopic.IsNew ? ", new" : "");
+                    ImGui::Text("%zu on it%s", cTopic.Hovering.size(), cTopic.IsNew ? ", new" : "");
                 }
                 ImGui::EndTable();
             }
