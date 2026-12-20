@@ -263,7 +263,10 @@ function MakeTag(aIndex)
    Crown(tag.crown);
    tag.crownColor = new Color(tag.crown);
    tag.tf = MakeText(tag,"tf",2,Math.round(OptionSize() * 0.72));
+   // The colour is only written while it fades, so a new tag gets its first one here; the format has none (black).
    tag.color = WHITE;
+   tag.tf.textColor = WHITE;
+   tag.crownColor.setRGB(WHITE);
    tag.shownVote = -1;
    tag._alpha = 0;
    tag.fade = 0;
@@ -426,7 +429,9 @@ function DrawTags(aDelta)
       }
       if(tag.tf.text != p.name)
       {
+         // New text takes the field's format, which has no colour.
          tag.tf.text = p.name;
+         tag.tf.textColor = tag.color;
       }
       var hover = p.self ? (lastHover >= 0 ? lastHover : -1) : p.hover;
       var idle = p.self ? localIdle : p.idle;
