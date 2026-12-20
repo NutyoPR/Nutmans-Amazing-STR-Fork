@@ -1188,6 +1188,29 @@ TEST_CASE("Mod message with a bogus length", "[encoding.mod_message]")
     REQUIRE(request.Data.empty());
 }
 
+TEST_CASE("Dialogue snapshot with a bogus length", "[encoding.dialogue]")
+{
+    // A list length far larger than the packet is capped at the bytes left (none here), instead of a huge allocation
+    Buffer scratch(100);
+    Buffer::Writer scratchWriter(&scratch);
+    Serialization::WriteBool(scratchWriter, true);
+    Serialization::WriteVarInt(scratchWriter, 0);
+    Serialization::WriteString(scratchWriter, "");
+    Serialization::WriteVarInt(scratchWriter, 0);
+    Serialization::WriteString(scratchWriter, "");
+    Serialization::WriteBool(scratchWriter, false);
+    Serialization::WriteVarInt(scratchWriter, 0);
+    Serialization::WriteVarInt(scratchWriter, 0xFFFFFFFFFFull);
+
+    Buffer buff(scratch.GetData(), scratchWriter.Size());
+
+    Buffer::Reader reader(&buff);
+    DialogueSnapshot snapshot;
+    snapshot.Deserialize(reader);
+
+    REQUIRE(snapshot.Topics.empty());
+}
+
 TEST_CASE("Mod message channel names", "[encoding.mod_message]")
 {
     REQUIRE(ModMessage::IsValidChannelName("Campfire_Sync-1.0"));

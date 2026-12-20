@@ -83,9 +83,9 @@ DialogueService::ConversationVerdict DialogueService::CheckConversationStart(con
         return ConversationVerdict::kLeaderIsGreeted;
 
     // The member talks to them: with the leader nearby the conversation is the party's from the start, instead of
-    // opening here first (its greeting played on this game, then the leader took over). Player activations only, which
-    // run on the main thread.
-    if (m_world.GetPartyDialogueService().CanMoveToLeader(apSpeaker))
+    // opening here first (its greeting played on this game, then the leader took over). It looks through the world's
+    // entities, so only on the main thread, where the player's own activations run; a script elsewhere just opens it.
+    if (GetCurrentThreadId() == m_mainThreadId.load(std::memory_order_relaxed) && m_world.GetPartyDialogueService().CanMoveToLeader(apSpeaker))
         return ConversationVerdict::kMovedToLeader;
 
     return ConversationVerdict::kAllow;
@@ -140,6 +140,8 @@ void DialogueService::ReportRefusal(const uint32_t aFormId, const ConversationVe
 
 void DialogueService::OnUpdate(const UpdateEvent& acEvent) noexcept
 {
+    m_mainThreadId.store(GetCurrentThreadId(), std::memory_order_relaxed);
+
     const auto& partyService = m_world.GetPartyService();
     const bool cInParty = m_transport.IsOnline() && partyService.IsInParty();
     const bool cIsLeader = cInParty && partyService.IsLeader();
@@ -214,8 +216,8 @@ void DialogueService::UpdateOwnConversation() noexcept
     }
 
     m_ownPartnerFormId = cPartner;
-    m_reportedPartySize = cPartySize;
-    SendOwnConversation();
+    // Without a server id nothing went out: tried again on the next update, until the NPC has one.
+    m_reportedPartySize = SendOwnConversation() ? cPartySize : 0;
 }
 
 uint32_t DialogueService::FindOwnConversationPartner() const noexcept
@@ -235,7 +237,7 @@ uint32_t DialogueService::FindOwnConversationPartner() const noexcept
     return 0;
 }
 
-void DialogueService::SendOwnConversation() const noexcept
+bool DialogueService::SendOwnConversation() const noexcept
 {
     DialogueStateRequest request{};
 
@@ -245,9 +247,9 @@ void DialogueService::SendOwnConversation() const noexcept
         const auto cServerId = cEntity ? Utils::GetServerId(*cEntity) : std::nullopt;
         if (!cServerId)
         {
-            // Not synced (yet), so members have no way to find it. They aren't held back from it.
-            spdlog::info("[DialogueService] No server id for conversation partner {:X}, not shared with the party", m_ownPartnerFormId);
-            return;
+            // Not synced (yet), so members have no way to find it. They aren't held back from it meanwhile.
+            spdlog::debug("[DialogueService] No server id for conversation partner {:X} yet, not shared with the party", m_ownPartnerFormId);
+            return false;
         }
 
         request.InConversation = true;
@@ -257,6 +259,7 @@ void DialogueService::SendOwnConversation() const noexcept
     spdlog::debug("[DialogueService] Sending conversation state: {}, partner {:X}, server id {:X}", request.InConversation, m_ownPartnerFormId, request.SpeakerId);
 
     m_transport.Send(request);
+    return true;
 }
 
 void DialogueService::ResolveLeaderPartner() noexcept

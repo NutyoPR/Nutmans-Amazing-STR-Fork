@@ -179,6 +179,8 @@ private:
     // Party members within kRange of apCenter, the local player first.
     [[nodiscard]] Vector<uint32_t> FindPlayersInRange(const Actor* apCenter) const noexcept;
     void EndLeaderConversation() noexcept;
+    // Forgets the conversation (the sequence numbers keep counting).
+    void ClearConversationLocked() noexcept;
     void HandleStartRequest(const StartRequest& acRequest) noexcept;
     [[nodiscard]] LeaderAction CheckVotesLocked() noexcept;
     // Picks from the votes, and writes a split vote's result to the chat lines.
@@ -197,7 +199,7 @@ private:
     [[nodiscard]] String MissingNamesLocked(const Vector<uint32_t>& acVoters) const noexcept;
 
     // Member
-    void UpdateMember(double aDelta) noexcept;
+    void UpdateMember(double aDelta, bool aMirrorOpen) noexcept;
     // Notices the menu opening or going away (the UI creates and frees it).
     [[nodiscard]] bool TrackMirror() noexcept;
     void ApplyToMirror(bool aFull) noexcept;

@@ -115,8 +115,12 @@ function STR_Play(aTopicIndex)
    holder.gotoAndPlay("topicClicked");
    holder.TextCopy_mc._visible = true;
    holder.TextCopy_mc.textField.SetText(list.selectedEntry.text);
-   var offset = holder.TextCopy_mc._y - list._y - list.Entry4._y;
-   holder.TextCopy_mc.textField._y = 6.25 - offset;
+   // As the menu's own onSelectionClick places the copy; a list without that entry clip keeps it where it is.
+   if(list.Entry4 != undefined)
+   {
+      var offset = holder.TextCopy_mc._y - list._y - list.Entry4._y;
+      holder.TextCopy_mc.textField._y = 6.25 - offset;
+   }
    return true;
 }
 
@@ -145,7 +149,8 @@ function HookClicks()
       }
       else
       {
-         this.STR_OriginalSelectionClick();
+         // Some menus pass the click along (Veldun's: whether it was the mouse).
+         this.STR_OriginalSelectionClick.apply(this,arguments);
       }
    };
 }
@@ -256,12 +261,22 @@ function MakeTag(aIndex)
    var tag = self.createEmptyMovieClip("STR_Tag" + aIndex,100 + aIndex);
    tag.crown = tag.createEmptyMovieClip("crown",1);
    Crown(tag.crown);
+   tag.crownColor = new Color(tag.crown);
    tag.tf = MakeText(tag,"tf",2,Math.round(OptionSize() * 0.72));
    tag.color = WHITE;
    tag.shownVote = -1;
    tag._alpha = 0;
    tag.fade = 0;
    return tag;
+}
+
+// The largest difference between two colours' channels.
+function ColorDistance(aFrom, aTo)
+{
+   var r = Math.abs((aFrom >> 16 & 0xFF) - (aTo >> 16 & 0xFF));
+   var g = Math.abs((aFrom >> 8 & 0xFF) - (aTo >> 8 & 0xFF));
+   var b = Math.abs((aFrom & 0xFF) - (aTo & 0xFF));
+   return Math.max(r,Math.max(g,b));
 }
 
 function Mix(aFrom, aTo, aT)
@@ -383,6 +398,8 @@ function UpdateSkips()
       self.skipText.autoSize = "center";
    }
    var sub = menu.SubtitleText;
+   // The options' size, which the list may only have had since the last update.
+   self.skipText.setNewTextFormat(NameFormat(Math.round(OptionSize() * 0.72)));
    self.skipText.text = skips.length > 0 ? skips.join("     ") : "";
    self.skipText.textColor = GOLD;
    if(sub != undefined)
@@ -416,28 +433,31 @@ function DrawTags(aDelta)
       var confirmed = p.vote >= 0;
       var topic = confirmed ? p.vote : hover;
       var e = listUp && topic >= 0 ? EntryFor(topic) : undefined;
+      var crownWidth = p.leader ? 15 : 0;
 
-      // Gold when confirmed (with a sweep of light as it turns), grey when idle, white otherwise.
+      // Gold when confirmed (with a sweep of light over the crown and name as it turns), grey when idle, white otherwise.
       if(confirmed && tag.shownVote != p.vote)
       {
          if(tag.sheen != undefined)
          {
             tag.sheen.removeMovieClip();
          }
-         tag.sheen = MakeSheen(tag,3,tag.tf._width + 16,tag.tf._height);
-         tag.sheen._x = -14;
+         tag.sheen = MakeSheen(tag,3,crownWidth + tag.tf._width,tag.tf._height);
       }
       tag.shownVote = confirmed ? p.vote : -1;
       var target = confirmed ? GOLD : (idle ? GREY : WHITE);
-      var rate = target == GREY ? aDelta / 1000 : aDelta / 250;
-      tag.color = Mix(tag.color,target,Math.min(1,rate * 4));
-      if(Math.abs((tag.color & 0xFF) - (target & 0xFF)) < 3)
+      if(tag.color != target)
       {
-         tag.color = target;
+         var rate = target == GREY ? aDelta / 1000 : aDelta / 250;
+         tag.color = Mix(tag.color,target,Math.min(1,rate * 4));
+         if(ColorDistance(tag.color,target) < 3)
+         {
+            tag.color = target;
+         }
+         tag.tf.textColor = tag.color;
+         tag.crownColor.setRGB(tag.color);
       }
-      tag.tf.textColor = tag.color;
       tag.crown._visible = p.leader;
-      new Color(tag.crown).setRGB(tag.color);
       if(!StepSheen(tag.sheen))
       {
          tag.sheen = undefined;
@@ -456,7 +476,6 @@ function DrawTags(aDelta)
          e.localToGlobal(pt);
          self.globalToLocal(pt);
          var x = row[key] != undefined ? row[key] : pt.x;
-         var crownWidth = p.leader ? 15 : 0;
          tag.crown._x = 0;
          tag.crown._y = (tag.tf._height - 8) / 2;
          tag.tf._x = crownWidth;

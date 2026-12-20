@@ -9,7 +9,7 @@
  * PartyDialogueMenu show.
  *
  * The game talks to the menu's movie (DialogueMenu.swf) through a small set of calls, the same in vanilla, Enderal and
- * the UI mods we checked: see kMovieCalls. The hooks here only report and hold things back; PartyDialogueService
+ * the UI mods we checked: see the hooks' notes in the .cpp. The hooks here only report and hold things back; PartyDialogueService
  * decides. Addresses and layouts are in the .cpp, with where each one was confirmed.
  */
 namespace GameDialogueMenu

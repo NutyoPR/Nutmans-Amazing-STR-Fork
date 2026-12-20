@@ -4,7 +4,7 @@
 #include <Services/PartyDialogueService.h>
 #include <World.h>
 
-#include <atomic>
+#include <cmath>
 
 // Confirmed in the 1.7.104 executable with Ghidra; the IDs resolve in the 1.6.1170 Address Library too, where the
 // function bodies weren't compared (no 1.6.1170 executable to hand).
@@ -95,7 +95,12 @@ void HookTopicClicked(const FxDelegateArgs* apArgs)
     if (t_bypass || !apArgs || apArgs->numArgs != 1 || !apArgs->pArgs || apArgs->pArgs[0].GetType() != GFxValue::kNumber)
         return RealTopicClicked(apArgs);
 
-    const uint32_t cIndex = static_cast<uint32_t>(apArgs->pArgs[0].value.number);
+    // A topic index; anything else is the game's to deal with.
+    const double cNumber = apArgs->pArgs[0].value.number;
+    if (!std::isfinite(cNumber) || cNumber < 0.0 || cNumber > static_cast<double>(UINT32_MAX))
+        return RealTopicClicked(apArgs);
+
+    const uint32_t cIndex = static_cast<uint32_t>(cNumber);
     uint32_t playIndex = cIndex;
     if (!World::Get().GetPartyDialogueService().OnLeaderTopicClicked(cIndex, playIndex))
         return;
