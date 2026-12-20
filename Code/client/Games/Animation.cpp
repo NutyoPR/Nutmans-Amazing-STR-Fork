@@ -47,6 +47,12 @@ static bool IsMountRef(TESObjectREFR* apRef) noexcept
 
 uint8_t TP_MAKE_THISCALL(HookPerformAction, ActorMediator, TESActionData* apAction)
 {
+    // Action data without an action form (or actor) can't be described to the other players. The engine gets it as it
+    // is. Enderal's MQ05 jail cell sent one for an NPC ("Seducer", 3BE3E) on 2026-12-20, and reading its form ID here
+    // crashed the leader's game.
+    if (!apAction || !apAction->actor || !apAction->action)
+        return TiltedPhoques::ThisCall(RealPerformAction, apThis, apAction);
+
     auto pActor = apAction->actor;
     const auto pExtension = pActor->GetExtension();
 
