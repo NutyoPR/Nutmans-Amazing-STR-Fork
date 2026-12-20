@@ -38,6 +38,8 @@
 #include <Events/DisconnectedEvent.h>
 #include <Events/ConnectionErrorEvent.h>
 #include <Events/UpdateEvent.h>
+#include <Interface/UI.h>
+#include <Services/PartyDialogueService.h>
 #include <Events/PartyJoinedEvent.h>
 #include <Events/PartyLeftEvent.h>
 
@@ -405,6 +407,22 @@ void OverlayService::OnUpdate(const UpdateEvent&) noexcept
     RunDebugDataUpdates();
     RunPlayerHealthUpdates();
     RunServerPingUpdates();
+    RunDialogueUpdates();
+}
+
+void OverlayService::RunDialogueUpdates() noexcept
+{
+    // The game's own dialogue menu, or the party's copy of the leader's: the UI moves the party panel out of the way.
+    static const BSFixedString s_dialogueMenu("Dialogue Menu");
+    const UI* pUI = UI::Get();
+    const bool cInDialogue = (pUI && pUI->GetMenuOpen(s_dialogueMenu)) || m_world.GetPartyDialogueService().IsMirrorOpen();
+    if (cInDialogue == m_inDialogue || !m_pOverlay)
+        return;
+
+    m_inDialogue = cInDialogue;
+    auto pArguments = CefListValue::Create();
+    pArguments->SetBool(0, cInDialogue);
+    m_pOverlay->ExecuteAsync("setInDialogue", pArguments);
 }
 
 void OverlayService::OnConnectedEvent(const ConnectedEvent& acEvent) noexcept

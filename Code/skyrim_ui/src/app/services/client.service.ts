@@ -70,6 +70,9 @@ export class ClientService implements OnDestroy {
   /** Opening/close menu change. */
   public openingMenuChange = new BehaviorSubject(false);
 
+  /** A dialogue menu is open: the game's own, or the party's copy of the leader's. */
+  public inDialogueChange = new BehaviorSubject(false);
+
   /** Connection state change. */
   public connectionStateChange = new BehaviorSubject(false);
 
@@ -192,6 +195,7 @@ export class ClientService implements OnDestroy {
     skyrimtogether.on('enterGame', this.onEnterGame.bind(this));
     skyrimtogether.on('exitGame', this.onExitGame.bind(this));
     skyrimtogether.on('openingMenu', this.onOpeningMenu.bind(this));
+    skyrimtogether.on('setInDialogue', this.onSetInDialogue.bind(this));
     skyrimtogether.on('connect', this.onConnect.bind(this));
     skyrimtogether.on('disconnect', this.onDisconnect.bind(this));
     skyrimtogether.on('setName', this.onSetName.bind(this)); //not wanted, we dont sync name changes
@@ -247,6 +251,7 @@ export class ClientService implements OnDestroy {
     skyrimtogether.off('enterGame');
     skyrimtogether.off('exitGame');
     skyrimtogether.off('openingMenu');
+    skyrimtogether.off('setInDialogue');
     skyrimtogether.off('connect');
     skyrimtogether.off('disconnect');
     skyrimtogether.off('setName');
@@ -464,6 +469,16 @@ export class ClientService implements OnDestroy {
   private onExitGame(): void {
     this.zone.run(() => {
       this.inGameStateChange.next(false);
+    });
+  }
+
+  /**
+   * Called when a dialogue menu opens or closes
+   * @param inDialogue
+   */
+  private onSetInDialogue(inDialogue: boolean): void {
+    this.zone.run(() => {
+      this.inDialogueChange.next(inDialogue);
     });
   }
 
