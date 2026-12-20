@@ -56,7 +56,7 @@ uint8_t TP_MAKE_THISCALL(HookPerformAction, ActorMediator, TESActionData* apActi
         if (apAction && apAction->actor && apAction->actor->GetExtension()->IsRemote() && !g_forceAnimation)
             return 0;
 
-        const auto cResult = TiltedPhoques::ThisCall(RealPerformAction, apThis, apAction);
+        const uint8_t cResult = TiltedPhoques::ThisCall(RealPerformAction, apThis, apAction);
         if (g_forceAnimation)
             g_forcedActionResult = cResult;
         return cResult;
@@ -115,7 +115,7 @@ uint8_t TP_MAKE_THISCALL(HookPerformAction, ActorMediator, TESActionData* apActi
     // They're not sent, every client kills its own copy. Players keep their own death flow.
     if (!pExtension->IsPlayer() && IsDeathAction(apAction->action))
     {
-        const auto cResult = TiltedPhoques::ThisCall(RealPerformAction, apThis, apAction);
+        const uint8_t cResult = TiltedPhoques::ThisCall(RealPerformAction, apThis, apAction);
         spdlog::info("Death action {:X} on remote NPC {:X}, accepted: {}", apAction->action->formID, pActor->formID, cResult);
         return cResult;
     }
