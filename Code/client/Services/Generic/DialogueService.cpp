@@ -85,7 +85,16 @@ DialogueService::ConversationVerdict DialogueService::CheckConversationStart(con
     // The member talks to them: with the leader nearby the conversation is the party's from the start, instead of
     // opening here first (its greeting played on this game, then the leader took over). It looks through the world's
     // entities, so only on the main thread, where the player's own activations run; a script elsewhere just opens it.
-    if (GetCurrentThreadId() == m_mainThreadId.load(std::memory_order_relaxed) && m_world.GetPartyDialogueService().CanMoveToLeader(apSpeaker))
+    const uint32_t cThreadId = GetCurrentThreadId();
+    const uint32_t cMainThreadId = m_mainThreadId.load(std::memory_order_relaxed);
+    if (cThreadId != cMainThreadId)
+    {
+        // Logged until we know why some story conversations open here first instead of on the leader's game.
+        spdlog::info("[DialogueService] Talked to {:X} off the main thread (thread {}, main {}): not moved to the leader", apSpeaker->formID, cThreadId, cMainThreadId);
+        return ConversationVerdict::kAllow;
+    }
+
+    if (m_world.GetPartyDialogueService().CanMoveToLeader(apSpeaker))
         return ConversationVerdict::kMovedToLeader;
 
     return ConversationVerdict::kAllow;

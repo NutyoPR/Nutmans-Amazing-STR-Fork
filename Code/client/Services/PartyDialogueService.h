@@ -226,6 +226,8 @@ private:
     void PlayOnOverlay(void* apMovie, uint32_t aTopicIndex) noexcept;
     // Moves the player's own conversation to the leader's game if it offers a story topic.
     void CheckLocalConversation() noexcept;
+    // The leader's character as this game shows it, or null when it isn't loaded here.
+    [[nodiscard]] const Actor* FindLeaderActor() const noexcept;
     // The leader's character, as this game shows it, within kRange of apNpc.
     [[nodiscard]] bool IsLeaderNear(const Actor* apNpc) const noexcept;
     void UpdateOwnConversation() noexcept;
