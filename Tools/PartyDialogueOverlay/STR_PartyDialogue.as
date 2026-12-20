@@ -567,7 +567,8 @@ function UpdateSkips()
    var sub = menu.SubtitleText;
    var lineUp = (menu.eMenuState == SHOW_GREETING || menu.eMenuState == TOPIC_CLICKED) && sub != undefined && sub.text.length > 1;
    var count = lineUp && players.length > 1 ? skips.length + "/" + players.length : "";
-   var key = count + "|" + menu.ExitButton.CurrentPlatform;
+   // The line sits under the subtitle, so a new subtitle of another height moves it too.
+   var key = count + "|" + menu.ExitButton.CurrentPlatform + "|" + sub._x + "|" + sub._y + "|" + sub._width + "|" + sub.textHeight;
    if(self.skipLabel == undefined)
    {
       MakeText(self,"skipLabel",80,10);
