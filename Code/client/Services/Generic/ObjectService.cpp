@@ -28,7 +28,6 @@
 #include <Forms/TESWorldSpace.h>
 #include <Forms/BGSEncounterZone.h>
 #include <Forms/TESFaction.h>
-#include <Forms/BGSListForm.h>
 #include <Games/TES.h>
 
 #include <inttypes.h>
@@ -100,38 +99,6 @@ Set<const TESObjectREFR*> GetPlayerStashContainers() noexcept
     return containers;
 }
 
-// Containers a mod wants kept off the network: each player's game keeps its own contents, as with the stash containers
-// above. EnderalAllTogether.esp's form list 0x820 holds the chests Enderal's quests empty a player's whole inventory into
-// (MQ05 and MQ06) or hand a reward out of (MQ10b): synced, the party's gear went into one chest anyone could empty.
-// Not loaded, nothing changes. Only compare the container pointers; never read through them.
-Set<const TESObjectREFR*> GetLocalOnlyContainers() noexcept
-{
-    Set<const TESObjectREFR*> containers{};
-
-    constexpr uint32_t kEnderalAllTogetherList = 0x820;
-    constexpr uint8_t kFormListType = 0x5B; // FLST
-
-    ModManager* pModManager = ModManager::Get();
-    if (!pModManager)
-        return containers;
-
-    const Mod* pMod = pModManager->GetByName("EnderalAllTogether.esp");
-    if (!pMod || !pMod->IsLoaded())
-        return containers;
-
-    const TESForm* pForm = TESForm::GetById(pMod->GetFormId(kEnderalAllTogetherList));
-    if (!pForm || static_cast<uint8_t>(pForm->formType) != kFormListType)
-        return containers;
-
-    for (const TESForm* pEntry : static_cast<const BGSListForm*>(pForm)->ArrayOfForms)
-    {
-        if (pEntry)
-            containers.insert(static_cast<const TESObjectREFR*>(pEntry));
-    }
-
-    return containers;
-}
-
 bool ShouldSyncObject(const TESObjectREFR* apObject, const Set<const TESObjectREFR*>& acPlayerStashContainers) noexcept
 {
     if (!apObject)
@@ -194,9 +161,7 @@ void ObjectService::OnCellChange(const CellChangeEvent& acEvent) noexcept
 
     AssignObjectsRequest request{};
 
-    Set<const TESObjectREFR*> playerStashContainers = GetPlayerStashContainers();
-    for (const TESObjectREFR* pContainer : GetLocalOnlyContainers())
-        playerStashContainers.insert(pContainer);
+    const Set<const TESObjectREFR*> playerStashContainers = GetPlayerStashContainers();
 
     for (TESObjectREFR* pObject : objects)
     {
