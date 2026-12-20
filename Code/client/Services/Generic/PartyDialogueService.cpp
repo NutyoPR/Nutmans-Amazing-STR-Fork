@@ -1846,17 +1846,22 @@ void PartyDialogueService::CheckLocalConversation() noexcept
         GameDialogueMenu::InvokeMovie(pMenu->uiMovie, GameDialogueMenu::kStartHideMenu, nullptr, 0);
 }
 
-bool PartyDialogueService::IsLeaderNear(const Actor* apNpc) const noexcept
+const Actor* PartyDialogueService::FindLeaderActor() const noexcept
 {
     const uint32_t cLeaderId = m_world.GetPartyService().GetLeaderPlayerId();
     const auto view = m_world.view<PlayerComponent, FormIdComponent>();
     for (const auto entity : view)
     {
         if (view.get<PlayerComponent>(entity).Id == cLeaderId)
-            return IsInRange(apNpc, Cast<Actor>(TESForm::GetById(view.get<FormIdComponent>(entity).Id)));
+            return Cast<Actor>(TESForm::GetById(view.get<FormIdComponent>(entity).Id));
     }
 
-    return false;
+    return nullptr;
+}
+
+bool PartyDialogueService::IsLeaderNear(const Actor* apNpc) const noexcept
+{
+    return IsInRange(apNpc, FindLeaderActor());
 }
 
 bool PartyDialogueService::CanMoveToLeader(const Actor* apNpc) const noexcept
@@ -1867,7 +1872,38 @@ bool PartyDialogueService::CanMoveToLeader(const Actor* apNpc) const noexcept
             return false;
     }
 
-    return apNpc && !IsVendor(apNpc) && IsLeaderNear(apNpc) && FindServerId(m_world, apNpc->formID).has_value();
+    if (!apNpc || IsVendor(apNpc))
+        return false;
+
+    // Logged until we know why some story conversations open here first instead of on the leader's game.
+    const char* pReason = nullptr;
+    const Actor* pLeader = FindLeaderActor();
+    if (!pLeader)
+        pReason = "the leader's character isn't loaded here";
+    else if (!IsInRange(apNpc, pLeader))
+        pReason = "the leader isn't in range";
+    else if (!FindServerId(m_world, apNpc->formID))
+        pReason = "the NPC has no server id";
+
+    if (pReason)
+    {
+        float distance = -1.f;
+        if (pLeader)
+        {
+            const float cDeltaX = apNpc->position.x - pLeader->position.x;
+            const float cDeltaY = apNpc->position.y - pLeader->position.y;
+            const float cDeltaZ = apNpc->position.z - pLeader->position.z;
+            distance = std::sqrt(cDeltaX * cDeltaX + cDeltaY * cDeltaY + cDeltaZ * cDeltaZ);
+        }
+        const TESObjectCELL* pNpcCell = apNpc->GetParentCellEx();
+        const TESObjectCELL* pLeaderCell = pLeader ? pLeader->GetParentCellEx() : nullptr;
+        spdlog::info(
+            "[PartyDialogue] Talked to {:X}: stays on this game, {} (leader {:.0f} units away, NPC cell {:X}, leader cell {:X})", apNpc->formID, pReason, distance,
+            pNpcCell ? pNpcCell->formID : 0, pLeaderCell ? pLeaderCell->formID : 0);
+        return false;
+    }
+
+    return true;
 }
 
 void PartyDialogueService::MoveToLeader(const Actor* apNpc) noexcept
