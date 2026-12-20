@@ -11,7 +11,7 @@
 //   has a crown.
 // - the pick in gold with the same sweep, the rest dimmed and the names on the other options fading, before it plays
 // - a small mark before options whose line moves a quest along
-// - under the subtitle while a line plays: "Skip", the button's icon and how many asked, as in "Skip (mouse) 1/3"
+// - under the subtitle while a line plays: "Skip", the button's icon and how many asked, as in "Skip (M1) 1/3"
 //
 // Build: Tools/PartyDialogueOverlay/build.sh (FFDec compiles this into frame 1).
 
@@ -34,7 +34,7 @@ var NAME_FONT = "$EverywhereFont";
 var voteMode = false;     // two or more options and players: a click is a vote, the list stays up
 var picked = -1;          // topic index the vote picked, shown in gold until it plays
 var players = [];         // {name, hover, vote, idle, leader, self}, in the party's order
-var skipIconName;        // the button icon attached to the menu, see SkipIcon
+var skipIconName;        // the skip button's icon now shown, see SkipIcon
 var skips = [];           // who asked to skip the line (only counted)
 var quest = {};           // topic index -> true for options that move a quest along
 var tags = [];            // a name clip per player
@@ -402,68 +402,111 @@ function IsGamepad()
    return platform != undefined && platform != 0;
 }
 
-// A mouse with its left button filled, drawn like the crown: the game's own mouse art is only an "M1" key.
-function DrawMouse(aClip)
+function FillCircle(aClip, aRadius, aColour)
 {
-   var w = 13;
-   var h = 20;
-   var r = w / 2;
-   var split = h * 0.42;
-   aClip.clear();
-   aClip.lineStyle(1.4,WHITE,100);
-   aClip.moveTo(0,r);
-   aClip.curveTo(0,0,r,0);
-   aClip.curveTo(w,0,w,r);
-   aClip.lineTo(w,h - r);
-   aClip.curveTo(w,h,r,h);
-   aClip.curveTo(0,h,0,h - r);
-   aClip.lineTo(0,r);
-   aClip.moveTo(0,split);
-   aClip.lineTo(w,split);
-   aClip.moveTo(r,0);
-   aClip.lineTo(r,split);
-   aClip.lineStyle(undefined);
-   aClip.beginFill(WHITE,100);
-   aClip.moveTo(r,0);
-   aClip.curveTo(0,0,0,r);
-   aClip.lineTo(0,split);
-   aClip.lineTo(r,split);
-   aClip.lineTo(r,0);
+   var k = Math.tan(Math.PI / 8);
+   aClip.beginFill(aColour,100);
+   aClip.moveTo(aRadius,0);
+   var i = 1;
+   while(i <= 8)
+   {
+      var a = i * Math.PI / 4;
+      var mid = a - Math.PI / 8;
+      var c = aRadius / Math.cos(Math.PI / 8);
+      aClip.curveTo(Math.cos(mid) * c,Math.sin(mid) * c,Math.cos(a) * aRadius,Math.sin(a) * aRadius);
+      i++;
+   }
    aClip.endFill();
 }
 
-// The skip button's icon: the mouse on PC; on a gamepad the menu's own art (attached to the menu, as attachMovie looks
-// in the library of the movie a clip belongs to). Enderal's and the vanilla menu have PS3_A but no 360_A; without one
-// there is no icon. Returns the clip to place, or undefined.
+function FillRoundSquare(aClip, aHalf, aCorner, aColour)
+{
+   var h = aHalf;
+   var c = aCorner;
+   aClip.beginFill(aColour,100);
+   aClip.moveTo(- h + c,- h);
+   aClip.lineTo(h - c,- h);
+   aClip.curveTo(h,- h,h,- h + c);
+   aClip.lineTo(h,h - c);
+   aClip.curveTo(h,h,h - c,h);
+   aClip.lineTo(- h + c,h);
+   aClip.curveTo(- h,h,- h,h - c);
+   aClip.lineTo(- h,- h + c);
+   aClip.curveTo(- h,- h,- h + c,- h);
+   aClip.endFill();
+}
+
+// A button in the style of the game's own button art (Interface/startmenu.swf's 360_A, the dialogue menu's Mouse1): a
+// dark face in a grey ring, the label in light grey. For the buttons the dialogue menu has no art for.
+function DrawButton(aClip, aLabel, aRound)
+{
+   var shape = aClip.createEmptyMovieClip("shape",1);
+   if(aRound)
+   {
+      FillCircle(shape,31,0x55504C);
+      FillCircle(shape,27,0x8A8580);
+      FillCircle(shape,23,0x4A4542);
+   }
+   else
+   {
+      FillRoundSquare(shape,31,12,0x55504C);
+      FillRoundSquare(shape,27,9,0x8A8580);
+      FillRoundSquare(shape,23,7,0x4A4542);
+   }
+   var fmt = new TextFormat();
+   fmt.font = NAME_FONT;
+   fmt.size = aLabel.length > 1 ? 30 : 36;
+   fmt.align = "center";
+   aClip.createTextField("label",2,-40,-30,80,60);
+   var tf = aClip.label;
+   tf.setNewTextFormat(fmt);
+   tf.embedFonts = true;
+   tf.selectable = false;
+   tf.autoSize = "center";
+   tf.text = aLabel;
+   tf.textColor = 0xD6D2CC;
+   tf._x = - tf._width / 2;
+   tf._y = - tf._height / 2;
+}
+
+// The skip button's icon: the dialogue menu's own art when it has it (attached to the menu, as attachMovie looks in the
+// library of the movie a clip belongs to: Enderal's and the vanilla menu have Mouse1 and PS3_A), otherwise drawn here
+// (Xbox's A, which no dialogue menu has, and Mouse1 in menus without it, such as Veldun's).
 function SkipIcon()
 {
-   if(!IsGamepad())
-   {
-      menu.STR_SkipIcon._visible = false;
-      if(self.skipMouse == undefined)
-      {
-         self.skipMouse = self.createEmptyMovieClip("skipMouse",82);
-         DrawMouse(self.skipMouse);
-      }
-      self.skipMouse._visible = true;
-      return self.skipMouse;
-   }
-   self.skipMouse._visible = false;
    var platform = menu.ExitButton.CurrentPlatform;
-   var name = platform == 3 || platform == 5 ? "PS3_A" : "360_A";
-   if(skipIconName != name)
+   var name = !IsGamepad() ? "Mouse1" : (platform == 3 || platform == 5 ? "PS3_A" : "360_A");
+   if(skipIconName == name)
    {
-      skipIconName = name;
-      menu.STR_SkipIcon.removeMovieClip();
-      var holder = menu.createEmptyMovieClip("STR_SkipIcon",menu.getNextHighestDepth());
-      holder.art = holder.attachMovie(name,"art",1);
+      return self.skipIcon;
    }
-   if(menu.STR_SkipIcon.art == undefined)
+   skipIconName = name;
+   self.skipIcon.removeMovieClip();
+   menu.STR_SkipIcon.removeMovieClip();
+
+   var holder = menu.createEmptyMovieClip("STR_SkipIcon",menu.getNextHighestDepth());
+   if(holder.attachMovie(name,"art",1) != undefined)
    {
-      return undefined;
+      self.skipIcon = holder;
+      return holder;
    }
-   menu.STR_SkipIcon._visible = true;
-   return menu.STR_SkipIcon;
+   holder.removeMovieClip();
+
+   var drawn = self.createEmptyMovieClip("skipDrawn",82);
+   if(name == "Mouse1")
+   {
+      DrawButton(drawn,"M1",false);
+   }
+   else if(name == "360_A")
+   {
+      DrawButton(drawn,"A",true);
+   }
+   else
+   {
+      DrawButton(drawn,"X",true);
+   }
+   self.skipIcon = drawn;
+   return drawn;
 }
 
 // Places an icon with its box at (aX, aY) in this movie's space, wherever the clip lives.
@@ -485,7 +528,7 @@ function UpdateSkips()
    var sub = menu.SubtitleText;
    var lineUp = (menu.eMenuState == SHOW_GREETING || menu.eMenuState == TOPIC_CLICKED) && sub != undefined && sub.text.length > 1;
    var count = lineUp && players.length > 1 ? skips.length + "/" + players.length : "";
-   var key = count + "|" + IsGamepad();
+   var key = count + "|" + menu.ExitButton.CurrentPlatform;
    if(self.skipLabel == undefined)
    {
       MakeText(self,"skipLabel",80,10);
@@ -502,11 +545,10 @@ function UpdateSkips()
    var shown = count != "";
    self.skipLabel._visible = shown;
    self.skipCount._visible = shown;
-   var icon = shown ? SkipIcon() : undefined;
+   var icon = shown ? SkipIcon() : self.skipIcon;
+   icon._visible = shown;
    if(!shown)
    {
-      self.skipMouse._visible = false;
-      menu.STR_SkipIcon._visible = false;
       return undefined;
    }
 
@@ -527,19 +569,11 @@ function UpdateSkips()
    var lineHeight = self.skipLabel._height;
    self.skipLabel._y = y;
    self.skipCount._y = y;
-   if(icon == undefined)
-   {
-      var width = self.skipLabel._width + gap + self.skipCount._width;
-      self.skipLabel._x = centre - width / 2;
-      self.skipCount._x = self.skipLabel._x + self.skipLabel._width + gap;
-      return undefined;
-   }
-   icon._yscale = 100;
    icon._xscale = 100;
-   var scale = lineHeight * 0.72 / icon._height * 100;
+   icon._yscale = 100;
+   var scale = lineHeight * 0.95 / icon._height * 100;
    icon._xscale = scale;
    icon._yscale = scale;
-   icon._alpha = 70;
    var iconWidth = icon._width;
    PlaceIcon(icon,centre - iconWidth / 2,y + (lineHeight - icon._height) / 2);
    self.skipLabel._x = centre - iconWidth / 2 - gap - self.skipLabel._width;
