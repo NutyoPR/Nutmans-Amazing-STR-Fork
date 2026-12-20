@@ -27,6 +27,12 @@ uint8_t TP_MAKE_THISCALL(HookPerformAction, ActorMediator, TESActionData* apActi
 
     if (!pExtension->IsRemote() || g_forceAnimation)
     {
+        // The game performs some actions with no action form, because their default object is empty in Skyrim.esm. For example
+        // the engine function with Address Library ID 37348 passes "Action Waterwalk Start" (AWWS) when an actor starts water
+        // walking. Without a form the action can't be synced, so it goes straight to the game.
+        if (!apAction->action)
+            return TiltedPhoques::ThisCall(RealPerformAction, apThis, apAction);
+
         ActionEvent action;
         action.State1 = pActor->actorState.flags1;
         action.State2 = pActor->actorState.flags2;
