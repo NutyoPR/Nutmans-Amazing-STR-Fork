@@ -1401,13 +1401,12 @@ bool PartyDialogueService::TrackMirror() noexcept
         std::scoped_lock lock(m_mutex);
         changed = cOpen != m_mirrorOpen;
     }
-    // The camera turns at the screen's edges and the controls narrow as in the game's own dialogue (outside the lock: it
-    // calls into the game).
-    if (changed)
-        PartyDialogueMenu::NotifyPlayerControls(cOpen);
-
     if (!changed)
         return cOpen;
+
+    // The camera turns at the screen's edges and the controls narrow as in the game's own dialogue (outside the lock: it
+    // calls into the game).
+    PartyDialogueMenu::NotifyPlayerControls(cOpen);
 
     // A new menu, maybe at the old one's address: the overlay is loaded into it again, and what was sent from the
     // old one is settled.
@@ -1700,7 +1699,7 @@ void PartyDialogueService::OnMirrorSkip() noexcept
     // The line on screen, as for topics.
     const uint32_t cLine = m_shownSnapshot.LineSeq;
 
-    spdlog::info("[PartyDialogue] Asked to skip line {}", line);
+    spdlog::info("[PartyDialogue] Asked to skip line {}", cLine);
     m_skipVoteSent.emplace(cLine, Clock::now());
     SendVote(DialogueVoteRequest::kSkip, cLine, 0);
 }
