@@ -8,7 +8,9 @@
 // What it shows:
 // - each player's name next to the option they're on, white; grey after a while without moving; gold, with a sweep of
 //   light, once they confirm (click) it. Clicking the confirmed option again takes the vote back. The leader's name
-//   has a crown.
+//   has a crown. When an option's names don't fit before the screen's edge, the gaps shrink, then the names are
+//   shortened (to 5 letters at least), then the last ones fold into "+N" (gold if one of them confirmed). The leader,
+//   this player and confirmed votes are the last to fold.
 // - the pick in gold with the same sweep, the rest dimmed and the names on the other options fading, before it plays
 // - a small mark before options whose line moves a quest along
 // - under the subtitle while a line plays: "Skip", the button's icon and how many asked, as in "Skip (M1) 1/3"
@@ -38,6 +40,8 @@ var skipIconName;        // the skip button's icon now shown, see SkipIcon
 var skips = [];           // who asked to skip the line (only counted)
 var quest = {};           // topic index -> true for options that move a quest along
 var tags = [];            // a name clip per player
+var mores = [];           // "+N" clips, one per option whose names don't all fit
+var widths = {};          // name text -> its width in the tags' font, see Measure
 var lastHover = -2;
 var lastMouseX = 0;
 var lastMouseY = 0;
@@ -624,7 +628,8 @@ function DrawTags(aDelta)
 {
    var listUp = menu.eMenuState == TOPIC_LIST_SHOWN || picked >= 0;
    var listAlpha = menu.TopicListHolder._alpha != undefined ? menu.TopicListHolder._alpha : 100;
-   var row = {};      // topic index -> x where the next name on that option goes
+   var rows = [];     // the options with names on them: {topic, entry, members}
+   var rowFor = {};   // topic index -> its row
    var i = 0;
    while(i < players.length)
    {
@@ -635,18 +640,12 @@ function DrawTags(aDelta)
          tag = MakeTag(i);
          tags[i] = tag;
       }
-      if(tag.tf.text != p.name)
-      {
-         // New text takes the field's format, which has no colour.
-         tag.tf.text = p.name;
-         tag.tf.textColor = tag.color;
-      }
       var hover = p.self ? (lastHover >= 0 ? lastHover : -1) : p.hover;
       var idle = p.self ? localIdle : p.idle;
       var confirmed = p.vote >= 0;
       var topic = confirmed ? p.vote : hover;
       var e = listUp && topic >= 0 ? EntryFor(topic) : undefined;
-      var crownWidth = p.leader ? tag.crownSize + tag.crownGap : 0;
+      tag.crownWidth = p.leader ? tag.crownSize + tag.crownGap : 0;
 
       // Gold when confirmed (with a sweep of light over the crown and name as it turns), grey when idle, white otherwise.
       if(confirmed && tag.shownVote != p.vote)
@@ -655,7 +654,7 @@ function DrawTags(aDelta)
          {
             tag.sheen.removeMovieClip();
          }
-         tag.sheen = MakeSheen(tag,3,crownWidth + tag.tf._width,tag.tf._height);
+         tag.sheen = MakeSheen(tag,3,tag.crownWidth + tag.tf._width,tag.tf._height);
       }
       tag.shownVote = confirmed ? p.vote : -1;
       var target = confirmed ? GOLD : (idle ? GREY : WHITE);
@@ -683,18 +682,18 @@ function DrawTags(aDelta)
       tag._visible = tag._alpha > 1;
       if(e != undefined)
       {
-         var tf = e.textField;
-         var key = String(topic);
-         var pt = {x:TextLeft(tf) + tf.textWidth + 20,y:tf._y + 2 + (FirstLineHeight(tf) - tag.tf._height) / 2};
-         e.localToGlobal(pt);
-         self.globalToLocal(pt);
-         var x = row[key] != undefined ? row[key] : pt.x;
-         tag.crown._x = 0;
-         tag.crown._y = (tag.tf._height - tag.crownSize) / 2;
-         tag.tf._x = crownWidth;
-         tag._x = x;
-         tag._y = pt.y;
-         row[key] = x + crownWidth + tag.tf._width + 14;
+         var row = rowFor[String(topic)];
+         if(row == undefined)
+         {
+            row = {topic:topic,entry:e,members:[]};
+            rowFor[String(topic)] = row;
+            rows.push(row);
+         }
+         row.members.push({player:p,tag:tag,order:i});
+      }
+      else if(tag.tf.text != p.name)
+      {
+         SetTagText(tag,p.name);
       }
       i++;
    }
@@ -703,6 +702,220 @@ function DrawTags(aDelta)
    {
       tags.pop().removeMovieClip();
    }
+
+   var r = 0;
+   while(r < rows.length)
+   {
+      LayOutRow(rows[r],r,listAlpha);
+      r++;
+   }
+   while(r < mores.length)
+   {
+      mores[r]._visible = false;
+      r++;
+   }
+}
+
+function SetTagText(aTag, aText)
+{
+   // New text takes the field's format, which has no colour.
+   aTag.tf.text = aText;
+   aTag.tf.textColor = aTag.color;
+}
+
+// How wide aText is in the tags' font, as an autosized field shows it.
+function Measure(aText)
+{
+   if(self.measureTf == undefined)
+   {
+      self.measureTf = MakeText(self,"STR_Measure",90,10);
+      self.measureTf._visible = false;
+      self.measureTf.setNewTextFormat(tags[0].tf.getTextFormat());
+   }
+   var w = widths[aText];
+   if(w == undefined)
+   {
+      self.measureTf.text = aText;
+      w = self.measureTf._width;
+      widths[aText] = w;
+   }
+   return w;
+}
+
+function Shorten(aName, aChars)
+{
+   if(aName.length <= aChars)
+   {
+      return aName;
+   }
+   // The font may lack the ellipsis: an empty glyph measures as narrow as nothing.
+   if(self.ellipsis == undefined)
+   {
+      self.ellipsis = Measure("\u2026") > Measure("") ? "\u2026" : "...";
+   }
+   return aName.substr(0,aChars) + self.ellipsis;
+}
+
+// The x, in this clip, where names must end: the screen's safe area, as the game's own menus find it (GlobalFunc).
+function RightEdge()
+{
+   var pt = {x:Stage.width,y:0};
+   if(Stage.visibleRect != undefined)
+   {
+      var safe = Stage.safeRect != undefined ? Stage.safeRect.x : 0;
+      pt.x = Stage.visibleRect.x + Stage.visibleRect.width - safe;
+   }
+   self.globalToLocal(pt);
+   return pt.x;
+}
+
+// The width of names in a row, each shortened to aChars letters, aGap apart, with aMore after them if set.
+function RowWidth(aShown, aChars, aGap, aMore)
+{
+   var w = 0;
+   var i = 0;
+   while(i < aShown.length)
+   {
+      var m = aShown[i];
+      w += (i > 0 ? aGap : 0) + m.tag.crownWidth + Measure(Shorten(m.player.name,aChars));
+      i++;
+   }
+   if(aMore != undefined)
+   {
+      w += aGap + Measure(aMore);
+   }
+   return w;
+}
+
+// Puts an option's names after its text, in the party's order with the leader and this player first. Too wide for the
+// screen: smaller gaps, then shorter names, then the last ones fold into "+N" (the leader, this player and confirmed
+// votes fold last).
+function LayOutRow(aRow, aIndex, aListAlpha)
+{
+   var members = aRow.members;
+   members.sort(function(a, b)
+   {
+      return Rank(a,false) - Rank(b,false);
+   });
+   var first = members[0].tag;
+   var tf = aRow.entry.textField;
+   var pt = {x:TextLeft(tf) + tf.textWidth + 20,y:tf._y + 2 + (FirstLineHeight(tf) - first.tf._height) / 2};
+   aRow.entry.localToGlobal(pt);
+   self.globalToLocal(pt);
+   var room = RightEdge() - pt.x;
+
+   var longest = 0;
+   var i = 0;
+   while(i < members.length)
+   {
+      longest = Math.max(longest,members[i].player.name.length);
+      i++;
+   }
+   var shown = members.slice();
+   var gap = 14;
+   var chars = longest;
+   var more = undefined;
+   if(RowWidth(shown,chars,gap) > room)
+   {
+      gap = 8;
+      while(chars > 5 && RowWidth(shown,chars,gap) > room)
+      {
+         chars--;
+      }
+      // Fold the lowest-ranked names until the rest and "+N" fit; one name always shows.
+      var folded = members.slice();
+      folded.sort(function(a, b)
+      {
+         return Rank(b,true) - Rank(a,true);
+      });
+      var hidden = [];
+      while(shown.length > 1 && RowWidth(shown,chars,gap,more) > room)
+      {
+         var out = folded[hidden.length];
+         hidden.push(out);
+         var k = 0;
+         while(k < shown.length)
+         {
+            if(shown[k] == out)
+            {
+               shown.splice(k,1);
+               break;
+            }
+            k++;
+         }
+         more = "+" + hidden.length;
+      }
+      // With fewer names, the rest may fit longer again.
+      while(chars < longest && RowWidth(shown,chars + 1,gap,more) <= room)
+      {
+         chars++;
+      }
+   }
+
+   var x = pt.x;
+   var visible = {};
+   i = 0;
+   while(i < shown.length)
+   {
+      var m = shown[i];
+      var tag = m.tag;
+      var text = Shorten(m.player.name,chars);
+      if(tag.tf.text != text)
+      {
+         SetTagText(tag,text);
+      }
+      tag.crown._x = 0;
+      tag.crown._y = (tag.tf._height - tag.crownSize) / 2;
+      tag.tf._x = tag.crownWidth;
+      tag._x = x;
+      tag._y = pt.y;
+      x += tag.crownWidth + tag.tf._width + gap;
+      visible[m.order] = true;
+      i++;
+   }
+
+   var moreClip = mores[aIndex];
+   if(more == undefined)
+   {
+      moreClip._visible = false;
+      return undefined;
+   }
+   if(moreClip == undefined)
+   {
+      moreClip = self.createEmptyMovieClip("STR_More" + aIndex,200 + aIndex);
+      moreClip.tf = MakeText(moreClip,"tf",1,10);
+      moreClip.tf.setNewTextFormat(first.tf.getTextFormat());
+      mores[aIndex] = moreClip;
+   }
+   var anyConfirmed = false;
+   var fade = 0;
+   i = 0;
+   while(i < members.length)
+   {
+      var hiddenMember = members[i];
+      if(!visible[hiddenMember.order])
+      {
+         hiddenMember.tag._visible = false;
+         anyConfirmed = anyConfirmed || hiddenMember.player.vote >= 0;
+         fade = Math.max(fade,hiddenMember.tag.fade);
+      }
+      i++;
+   }
+   moreClip.tf.text = more;
+   moreClip.tf.textColor = anyConfirmed ? GOLD : WHITE;
+   moreClip._x = x;
+   moreClip._y = pt.y;
+   moreClip._alpha = fade * aListAlpha / 100;
+   moreClip._visible = moreClip._alpha > 1;
+}
+
+// Lower first. Shown: the leader, this player, then the party's order. Folding (aKeep): the leader, this player,
+// confirmed votes, then the party's order.
+function Rank(aMember, aKeep)
+{
+   var p = aMember.player;
+   var rank = p.leader ? 0 : (p.self ? 1 : (aKeep && p.vote >= 0 ? 2 : 3));
+   return rank * 100 + aMember.order;
 }
 
 this.onEnterFrame = function()
