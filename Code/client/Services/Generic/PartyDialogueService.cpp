@@ -33,7 +33,6 @@ constexpr double kProfileInterval = 60.0;
 // Room to serialize a snapshot in to measure it.
 constexpr size_t kMeasureBufferSize = 1 << 16;
 // How long a service conversation the player asked for may take to start.
-constexpr double kServiceStartTimeout = 10.0;
 // Quests of type None with at least this many stages are story quests, see ClassifyQuest.
 constexpr uint32_t kStoryStageCount = 5;
 constexpr double kBusyInterval = 0.5;
@@ -361,6 +360,10 @@ void PartyDialogueService::OnDialogueMenuCall(const char* apMethod, const GFxVal
     else if (std::strcmp(apMethod, GameDialogueMenu::kHideDialogueText) == 0)
     {
         snapshot.Line.clear();
+        // The line is over: a skip asked for it is moot, and mustn't hold the next click (the playtest's leader clicks
+        // in the topic list were taken for skips of the line before).
+        m_skipVotes.clear();
+        m_leaderHoldsSkip = false;
     }
     else if (std::strcmp(apMethod, GameDialogueMenu::kPopulateDialogueList) == 0)
     {
@@ -389,6 +392,8 @@ void PartyDialogueService::OnDialogueMenuCall(const char* apMethod, const GFxVal
         ++snapshot.TurnSeq;
         m_topicVotes.clear();
         m_leaderHoldsTopic = false;
+        m_skipVotes.clear();
+        m_leaderHoldsSkip = false;
         m_turnClosed = false;
         spdlog::info("[PartyDialogue] Turn {}: {} topics", snapshot.TurnSeq, snapshot.Topics.size());
         for (const auto& cTopic : snapshot.Topics)
@@ -1234,11 +1239,9 @@ bool PartyDialogueService::TrackMirror() noexcept
 
 void PartyDialogueService::OnMirrorTopicClicked(const uint32_t aTopicIndex) noexcept
 {
-    uint32_t turn;
-    {
-        std::scoped_lock lock(m_mutex);
-        turn = m_leaderSnapshot.TurnSeq;
-    }
+    // The turn on screen, which the clicked index belongs to: the leader's newer snapshot may not be shown yet, and its
+    // turn would make this a pick in a list the player hasn't seen (the leader drops it as stale instead).
+    const uint32_t turn = m_shownSnapshot.TurnSeq;
 
     spdlog::info("[PartyDialogue] Picked topic {} for turn {}", aTopicIndex, turn);
     m_topicVoteSent.emplace(turn, Clock::now());
@@ -1247,11 +1250,8 @@ void PartyDialogueService::OnMirrorTopicClicked(const uint32_t aTopicIndex) noex
 
 void PartyDialogueService::OnMirrorSkip() noexcept
 {
-    uint32_t line;
-    {
-        std::scoped_lock lock(m_mutex);
-        line = m_leaderSnapshot.LineSeq;
-    }
+    // The line on screen, as for topics.
+    const uint32_t line = m_shownSnapshot.LineSeq;
 
     spdlog::info("[PartyDialogue] Asked to skip line {}", line);
     m_skipVoteSent.emplace(line, Clock::now());
