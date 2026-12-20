@@ -1177,6 +1177,11 @@ void PartyDialogueService::ApplyToMirror(const bool aFull) noexcept
         // No exit button: members can't leave the leader's conversation.
         const GFxValue cArgs[] = {MakeBool(true), MakeBool(true)};
         invoke(GameDialogueMenu::kShowDialogueList, cArgs, 2);
+        // DialogueMenu.as takes a topic click only while bAllowProgress is set; SkipText clears it and only OnVoiceReady
+        // (NotifyVoiceReady) sets it again, after ALLOW_PROGRESS_DELAY. On the leader's game the skip goes through and
+        // the next line sets it. Here a skip is only a vote: when the line ended by itself and the list came, nothing set
+        // it again and the list took no clicks (the 2026-12-20 playtest's softlocks, every time after a member's skip).
+        invoke(GameDialogueMenu::kNotifyVoiceReady);
     }
 
     const bool cNewLine = aFull || snapshot.LineSeq != cShown.LineSeq;

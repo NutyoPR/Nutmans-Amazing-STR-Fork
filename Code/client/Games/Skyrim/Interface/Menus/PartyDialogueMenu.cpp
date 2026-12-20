@@ -215,6 +215,23 @@ void PartyDialogueMenu::NotifyPlayerControls(const bool aOpening) noexcept
 
     const MenuOpenCloseEventData cEvent{BSFixedString("Dialogue Menu"), aOpening};
     s_handler.Get()(pControls + 0x8, &cEvent, nullptr);
+
+    // No zooming, nor scrolling into or out of first person, while the menu is up: the scroll wheel is the list's. The
+    // control map only makes a user event of a key when every control group its mapping needs is enabled (140cef3b0
+    // checks the mapping's flags against ControlMap +0x120), so with wheel zoom (0x200) off the wheel makes no Zoom
+    // In/Out. ControlMap::ToggleControls (68545, 140cefaa0: map, flags, enable, also change the stored state). The
+    // handler above stored the enabled controls on opening (140cefb30) and puts them back on closing (140cefb50), so
+    // this goes away with the menu.
+    if (aOpening)
+    {
+        using TToggleControls = void(void* apControlMap, uint32_t aFlags, bool aEnable, bool aStoreState);
+        POINTER_SKYRIMSE(void*, s_controlMap, 400863);
+        POINTER_SKYRIMSE(TToggleControls, s_toggleControls, 68545);
+        constexpr uint32_t kWheelZoom = 1 << 9;
+
+        if (void* pControlMap = *s_controlMap.Get())
+            s_toggleControls.Get()(pControlMap, kWheelZoom, false, false);
+    }
 }
 
 void PartyDialogueMenu::Register() noexcept
