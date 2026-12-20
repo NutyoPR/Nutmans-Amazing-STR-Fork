@@ -64,7 +64,8 @@ private:
     // Leader side
     void UpdateOwnConversation() noexcept;
     [[nodiscard]] uint32_t FindOwnConversationPartner() const noexcept;
-    void SendOwnConversation() const noexcept;
+    // False if the partner has no server id yet.
+    [[nodiscard]] bool SendOwnConversation() const noexcept;
 
     // Member side
     void ResolveLeaderPartner() noexcept;
@@ -76,6 +77,8 @@ private:
     TransportService& m_transport;
 
     std::atomic<bool> m_isPartyMember{false};
+    // The thread that runs OnUpdate, the game's main thread.
+    std::atomic<uint32_t> m_mainThreadId{0};
     // Local form id of the NPC the leader is talking to, 0 if none or not loaded here.
     std::atomic<uint32_t> m_leaderPartnerFormId{0};
     // Tick of the last refusal reported per verdict, to throttle callers that retry every frame.

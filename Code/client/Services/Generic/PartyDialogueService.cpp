@@ -312,6 +312,14 @@ bool IsVendor(const Actor* apActor) noexcept
 {
     return apActor && apActor->IsVendor();
 }
+
+// The sneak pose, from the behavior graph as NameTagService reads it. Activating an NPC while sneaking pickpockets them.
+bool IsInSneak(Actor* apActor) noexcept
+{
+    static BSFixedString s_isInSneak("iIsInSneak");
+    uint32_t isInSneak = 0;
+    return apActor->animationGraphHolder.GetVariableInt(&s_isInSneak, &isInSneak) && isInSneak != 0;
+}
 } // namespace
 
 PartyDialogueService::PartyDialogueService(World& aWorld, entt::dispatcher& aDispatcher, TransportService& aTransport) noexcept
@@ -568,6 +576,10 @@ void PartyDialogueService::OnNotifyDialogueVote(const NotifyDialogueVote& acMess
         return;
     }
 
+    // Only the players taking part have a say in the conversation, or a name on its options.
+    if (acMessage.VoteKind != DialogueVoteRequest::kStartConversation && !Contains(m_snapshot.Participants, acMessage.PlayerId))
+        return;
+
     if (acMessage.VoteKind == DialogueVoteRequest::kIdle)
     {
         if (!m_snapshot.InConversation)
@@ -635,7 +647,8 @@ void PartyDialogueService::OnNotifyDialogueVote(const NotifyDialogueVote& acMess
         break;
     }
     case DialogueVoteRequest::kSkip:
-        if (!m_snapshot.InConversation || acMessage.Seq != m_snapshot.LineSeq)
+        // A skip of a line that already ended would wait in the topic list.
+        if (!m_snapshot.InConversation || acMessage.Seq != m_snapshot.LineSeq || m_snapshot.Line.empty())
         {
             ++m_stats.StaleVotes;
             spdlog::info("[PartyDialogue] Dropped {}'s skip of line {}, the line is {}", cName, acMessage.Seq, m_snapshot.LineSeq);
@@ -694,9 +707,13 @@ void PartyDialogueService::UpdateLeader(const double aDelta) noexcept
         }
         pSpeaker = nullptr;
     }
-    else if (!pSpeaker)
+    else if (!pSpeaker && m_vendorFormId != 0)
     {
+        // The menu calls of the shopkeeper's conversation were taken down as any; they mustn't open the next one.
         m_vendorFormId = 0;
+        std::scoped_lock lock(m_mutex);
+        if (!m_snapshot.InConversation)
+            ClearConversationLocked();
     }
 
     bool inConversation;
@@ -885,29 +902,7 @@ void PartyDialogueService::EndLeaderConversation() noexcept
             cNow.SkipsPlayed - cStart.SkipsPlayed, cNow.VotesReceived - cStart.VotesReceived, cNow.StaleVotes - cStart.StaleVotes, cNow.SnapshotsSent - cStart.SnapshotsSent,
             cNow.LongestVoteMs);
 
-        // The sequence numbers keep counting, so a late vote can't match the next conversation.
-        const uint32_t cTurnSeq = m_snapshot.TurnSeq;
-        const uint32_t cLineSeq = m_snapshot.LineSeq;
-        const uint32_t cPickSeq = m_snapshot.PickSeq;
-        m_snapshot = {};
-        m_snapshot.TurnSeq = cTurnSeq;
-        m_snapshot.LineSeq = cLineSeq;
-        m_snapshot.PickSeq = cPickSeq;
-
-        m_topicVotes.clear();
-        m_skipVotes.clear();
-        m_hovers.clear();
-        m_idlePlayers.clear();
-        m_actionDelay = 0.0;
-        m_notices.clear();
-        m_leaderHoldsTopic = false;
-        m_leaderHoldsSkip = false;
-        m_turnClosed = false;
-        m_allowClick = false;
-        m_pendingAction = {};
-        m_speakerFormId = 0;
-        m_dirty = false;
-
+        ClearConversationLocked();
         request.Snapshot = m_snapshot;
         ++m_stats.SnapshotsSent;
     }
@@ -917,6 +912,32 @@ void PartyDialogueService::EndLeaderConversation() noexcept
     m_overlayWanted.clear();
 
     m_transport.Send(request);
+}
+
+void PartyDialogueService::ClearConversationLocked() noexcept
+{
+    // The sequence numbers keep counting, so a late vote can't match the next conversation.
+    const uint32_t cTurnSeq = m_snapshot.TurnSeq;
+    const uint32_t cLineSeq = m_snapshot.LineSeq;
+    const uint32_t cPickSeq = m_snapshot.PickSeq;
+    m_snapshot = {};
+    m_snapshot.TurnSeq = cTurnSeq;
+    m_snapshot.LineSeq = cLineSeq;
+    m_snapshot.PickSeq = cPickSeq;
+
+    m_topicVotes.clear();
+    m_skipVotes.clear();
+    m_hovers.clear();
+    m_idlePlayers.clear();
+    m_actionDelay = 0.0;
+    m_notices.clear();
+    m_leaderHoldsTopic = false;
+    m_leaderHoldsSkip = false;
+    m_turnClosed = false;
+    m_allowClick = false;
+    m_pendingAction = {};
+    m_speakerFormId = 0;
+    m_dirty = false;
 }
 
 void PartyDialogueService::HandleStartRequest(const StartRequest& acRequest) noexcept
@@ -936,6 +957,11 @@ void PartyDialogueService::HandleStartRequest(const StartRequest& acRequest) noe
         pReason = "busy in a menu";
     else if (!IsInRange(pNpc, pPlayer))
         pReason = "too far away";
+    // Activating them would loot the body or pickpocket them instead (TESNPC::Activate, 1403c05c0).
+    else if (pNpc->IsDead())
+        pReason = "looking at a body";
+    else if (IsInSneak(pPlayer))
+        pReason = "sneaking";
 
     if (pReason)
     {
@@ -1131,6 +1157,8 @@ void PartyDialogueService::NoticeLocked(String aText) noexcept
 void PartyDialogueService::CloseTurnLocked() noexcept
 {
     m_turnClosed = true;
+    // The menus take the list down as the pick plays; a player who opens the party's menu now mustn't get it.
+    m_snapshot.ListShown = false;
 }
 
 String PartyDialogueService::MissingNamesLocked(const Vector<uint32_t>& acVoters) const noexcept
@@ -1188,7 +1216,7 @@ void PartyDialogueService::OnNotifyDialogueSnapshot(const NotifyDialogueSnapshot
         PostToChat(cSnapshot.Notices);
 }
 
-void PartyDialogueService::UpdateMember(const double aDelta) noexcept
+void PartyDialogueService::UpdateMember(const double aDelta, const bool aMirrorOpen) noexcept
 {
     ReportSpeechcraft(aDelta);
     UpdateOwnConversation();
@@ -1201,7 +1229,7 @@ void PartyDialogueService::UpdateMember(const double aDelta) noexcept
     if (checkLocal)
         CheckLocalConversation();
 
-    const bool cMirrorOpen = TrackMirror();
+    const bool cMirrorOpen = aMirrorOpen;
 
     // The leader's game didn't open the conversation the player asked for (it's busy, or the leader walked off).
     if (m_moveRequestFormId != 0)
@@ -1390,18 +1418,26 @@ bool PartyDialogueService::TrackMirror() noexcept
     if (changed)
         PartyDialogueMenu::NotifyPlayerControls(cOpen);
 
+    if (!changed)
+        return cOpen;
+
+    // A new menu, maybe at the old one's address: the overlay is loaded into it again, and what was sent from the
+    // old one is settled.
+    m_overlay = {};
+    m_overlayWanted.clear();
+    m_topicVoteSent.reset();
+    m_skipVoteSent.reset();
+    OnMirrorIdle(false);
+
     std::scoped_lock lock(m_mutex);
-    if (cOpen != m_mirrorOpen)
-    {
-        m_mirrorOpen = cOpen;
-        m_mirrorRequested = false;
-        m_mirrorPrimed = false;
-        m_closingMirror = false;
-        m_shownSnapshot = {};
-        if (cOpen)
-            ++m_stats.MirrorOpens;
-        spdlog::info("[PartyDialogue] Party dialogue menu {}", cOpen ? "opened" : "closed");
-    }
+    m_mirrorOpen = cOpen;
+    m_mirrorRequested = false;
+    m_mirrorPrimed = false;
+    m_closingMirror = false;
+    m_shownSnapshot = {};
+    if (cOpen)
+        ++m_stats.MirrorOpens;
+    spdlog::info("[PartyDialogue] Party dialogue menu {}", cOpen ? "opened" : "closed");
 
     return cOpen;
 }
@@ -1470,9 +1506,10 @@ String PartyDialogueService::BuildOverlayState(const DialogueSnapshot& acSnapsho
         return -1;
     };
 
-    // Voting: two options or more and two players or more, and no pick yet. A click is then a vote, and the list stays up.
+    // Voting: the list is up with two options or more, two players or more take part, and nothing is picked yet. A click
+    // is then a vote, and the list stays up.
     const bool cParty = acSnapshot.Participants.size() > 1;
-    const bool cVoting = cParty && acSnapshot.Topics.size() > 1 && !acSnapshot.PickShown;
+    const bool cVoting = cParty && acSnapshot.Topics.size() > 1 && acSnapshot.ListShown && !acSnapshot.PickShown;
     String state = fmt::format("M|{}|{}", cVoting ? 1 : 0, acSnapshot.PickShown ? acSnapshot.PickedIndex : -1).c_str();
 
     // Each player's name goes next to the option they confirmed (gold) or are on (white, grey when idle).
@@ -1908,10 +1945,13 @@ void PartyDialogueService::OnUpdate(const UpdateEvent& acEvent) noexcept
         m_leaderId = cLeaderId;
     }
 
+    // Whatever the role: the controls the party's menu took have to come back when it goes, also after leaving the party.
+    const bool cMirrorOpen = TrackMirror();
+
     switch (cRole)
     {
     case Role::kLeader: UpdateLeader(acEvent.Delta); break;
-    case Role::kMember: UpdateMember(acEvent.Delta); break;
+    case Role::kMember: UpdateMember(acEvent.Delta, cMirrorOpen); break;
     default: break;
     }
 
@@ -2076,27 +2116,8 @@ void PartyDialogueService::Reset() noexcept
         m_role = Role::kNone;
         m_leaderId = 0;
 
-        const uint32_t cTurnSeq = m_snapshot.TurnSeq;
-        const uint32_t cLineSeq = m_snapshot.LineSeq;
-        const uint32_t cPickSeq = m_snapshot.PickSeq;
-        m_snapshot = {};
-        m_snapshot.TurnSeq = cTurnSeq;
-        m_snapshot.LineSeq = cLineSeq;
-        m_snapshot.PickSeq = cPickSeq;
-        m_dirty = false;
-        m_topicVotes.clear();
-        m_skipVotes.clear();
-        m_hovers.clear();
-        m_idlePlayers.clear();
-        m_actionDelay = 0.0;
-        m_leaderHoldsTopic = false;
-        m_leaderHoldsSkip = false;
-        m_turnClosed = false;
-        m_allowClick = false;
-        m_pendingAction = {};
-        m_notices.clear();
+        ClearConversationLocked();
         m_vendorFormId = 0;
-        m_speakerFormId = 0;
         m_participantsCooldown = 0.0;
         m_speechcraft.clear();
         m_nearbyPlayers.clear();
@@ -2119,6 +2140,8 @@ void PartyDialogueService::Reset() noexcept
     m_speechcraftCooldown = 0.0;
     m_routedFormId = 0;
     m_moveRequestFormId = 0;
+    m_topicVoteSent.reset();
+    m_skipVoteSent.reset();
     m_busy = false;
     m_busyCooldown = 0.0;
 
