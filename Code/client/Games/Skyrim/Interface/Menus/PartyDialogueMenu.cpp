@@ -150,6 +150,9 @@ PartyDialogueService& GetService() noexcept
 
 void OnTopicClicked(const FxDelegateArgs* apArgs)
 {
+    if (const auto cHover = GameDialogueMenu::ReadHoverReport(apArgs))
+        return GetService().OnMirrorHover(*cHover);
+
     if (!apArgs || apArgs->numArgs != 1 || !apArgs->pArgs || apArgs->pArgs[0].GetType() != GFxValue::kNumber)
         return;
 

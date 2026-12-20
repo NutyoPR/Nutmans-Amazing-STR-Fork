@@ -27,7 +27,8 @@ void DialogueTopic::Serialize(TiltedPhoques::Buffer::Writer& aWriter) const noex
     Serialization::WriteString(aWriter, Text);
     Serialization::WriteVarInt(aWriter, Index);
     Serialization::WriteBool(aWriter, IsNew);
-    aWriter.WriteBits(Votes, 8);
+    WriteIds(aWriter, Voters);
+    WriteIds(aWriter, Hovering);
 }
 
 void DialogueTopic::Deserialize(TiltedPhoques::Buffer::Reader& aReader) noexcept
@@ -35,10 +36,8 @@ void DialogueTopic::Deserialize(TiltedPhoques::Buffer::Reader& aReader) noexcept
     Text = Serialization::ReadString(aReader);
     Index = Serialization::ReadVarInt(aReader) & 0xFFFFFFFF;
     IsNew = Serialization::ReadBool(aReader);
-
-    uint64_t votes = 0;
-    aReader.ReadBits(votes, 8);
-    Votes = votes & 0xFF;
+    ReadIds(aReader, Voters);
+    ReadIds(aReader, Hovering);
 }
 
 void DialogueSnapshot::Serialize(TiltedPhoques::Buffer::Writer& aWriter) const noexcept
@@ -62,6 +61,9 @@ void DialogueSnapshot::Serialize(TiltedPhoques::Buffer::Writer& aWriter) const n
     WriteIds(aWriter, Participants);
     WriteIds(aWriter, TopicVoters);
     WriteIds(aWriter, SkipVoters);
+    Serialization::WriteVarInt(aWriter, PickSeq);
+    Serialization::WriteVarInt(aWriter, static_cast<uint64_t>(static_cast<int64_t>(PickedIndex) + 1));
+    Serialization::WriteBool(aWriter, PickShown);
 
     Serialization::WriteVarInt(aWriter, Notices.size());
     for (const auto& cNotice : Notices)
@@ -88,6 +90,9 @@ void DialogueSnapshot::Deserialize(TiltedPhoques::Buffer::Reader& aReader) noexc
     ReadIds(aReader, Participants);
     ReadIds(aReader, TopicVoters);
     ReadIds(aReader, SkipVoters);
+    PickSeq = Serialization::ReadVarInt(aReader) & 0xFFFFFFFF;
+    PickedIndex = static_cast<int32_t>(static_cast<int64_t>(Serialization::ReadVarInt(aReader)) - 1);
+    PickShown = Serialization::ReadBool(aReader);
 
     Notices.resize(Serialization::ReadVarInt(aReader));
     for (auto& notice : Notices)

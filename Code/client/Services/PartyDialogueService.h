@@ -66,8 +66,12 @@ struct PartyDialogueService
     // False holds the skip back for the vote.
     [[nodiscard]] bool OnLeaderSkip() noexcept;
 
+    // Leader, from the party overlay in the dialogue menu: the option the leader's selection is on, or -1.
+    void OnLeaderHover(int32_t aTopicIndex) noexcept;
+
     // Member, from PartyDialogueMenu's callbacks.
     void OnMirrorTopicClicked(uint32_t aTopicIndex) noexcept;
+    void OnMirrorHover(int32_t aTopicIndex) noexcept;
     void OnMirrorSkip() noexcept;
     void OnMirrorClosed() noexcept;
 
@@ -176,6 +180,9 @@ private:
     [[nodiscard]] LeaderAction CheckVotesLocked() noexcept;
     // Picks from the votes, and writes a split vote's result to the chat lines.
     [[nodiscard]] uint32_t PickTopicLocked() noexcept;
+    // The party settled on aTopicIndex. A vote's pick (aShow) is shown in gold on every menu for kPickShowSeconds, then
+    // played; otherwise it plays on the next update. aPlay false: the game is already playing it (the leader's own click).
+    void SettlePickLocked(uint32_t aTopicIndex, bool aShow, bool aPlay) noexcept;
     [[nodiscard]] bool HasEveryoneVotedLocked(const Vector<uint32_t>& acVoters) const noexcept;
     void RecordVoteTimeLocked() noexcept;
     void RefreshVoteListsLocked() noexcept;
@@ -193,6 +200,14 @@ private:
     void ApplyToMirror(bool aFull) noexcept;
     void SendVote(uint8_t aKind, uint32_t aSeq, uint32_t aValue) noexcept;
     void ReportSpeechcraft(double aDelta) noexcept;
+
+    // The party overlay (STR_PartyDialogue.swf) in a dialogue menu's movie: the leader's own menu or the member's party
+    // menu. Its state is one string (see the .swf's source, Tools/PartyDialogueOverlay).
+    [[nodiscard]] String BuildOverlayState(const DialogueSnapshot& acSnapshot) const noexcept;
+    // Loads the overlay into apMovie if it isn't there, and sends it m_overlayWanted when that changed. Main thread.
+    void PushOverlay(void* apMovie, double aDelta) noexcept;
+    // Plays the pick on the menu as a click would (its animation); the game plays the topic itself.
+    void PlayOnOverlay(void* apMovie, uint32_t aTopicIndex) noexcept;
     // Moves the player's own conversation to the leader's game if it offers a story topic.
     void CheckLocalConversation() noexcept;
     // The leader's character, as this game shows it, within kRange of apNpc.
@@ -240,6 +255,10 @@ private:
     // Topic index each player picked this turn, by player id.
     Map<uint32_t, uint32_t> m_topicVotes{};
     TiltedPhoques::Set<uint32_t> m_skipVotes{};
+    // Topic index each player's selection is on this turn, by player id.
+    Map<uint32_t, uint32_t> m_hovers{};
+    // Seconds before m_pendingAction runs (a pick is shown in gold first).
+    double m_actionDelay{0.0};
     // The leader clicked and the click is held for the vote.
     bool m_leaderHoldsTopic{false};
     bool m_leaderHoldsSkip{false};
@@ -292,6 +311,19 @@ private:
     Stats m_profileWindowStart{};
     double m_profileCooldown{0.0};
     Vector<uint8_t> m_measureBuffer{};
+    // The overlay in the current menu's movie (main thread): what it should show, what it was last sent, and the loads tried.
+    struct Overlay
+    {
+        void* pMovie{nullptr};
+        String Sent{};
+        bool Ready{false};
+        uint32_t Loads{0};
+        double RetryIn{0.0};
+    };
+    Overlay m_overlay{};
+    String m_overlayWanted{};
+    // Member: the option the player's selection is on, as last sent (turn, topic index).
+    std::pair<uint32_t, uint32_t> m_hoverSent{0, UINT32_MAX};
     // Speechcraft last reported, times 100.
     uint32_t m_reportedSpeechcraft{UINT32_MAX};
     double m_speechcraftCooldown{0.0};
