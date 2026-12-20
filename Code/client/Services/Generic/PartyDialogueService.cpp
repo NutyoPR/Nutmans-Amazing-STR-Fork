@@ -425,10 +425,10 @@ bool PartyDialogueService::OnLeaderTopicClicked(const uint32_t aTopicIndex, uint
 
     HookTimer timer(m_stats);
 
-    // Alone: play it as the game would. Everything else is voted on, a single option too: everyone sees the line
-    // before it plays.
+    // Alone, or a single option: play it as the game would. A single option is anyone's to click, the leader's or a
+    // member's (see OnNotifyDialogueVote); two or more are voted on.
     const DialogueTopic* pTopic = FindTopicLocked(aTopicIndex);
-    if (m_snapshot.Participants.size() <= 1)
+    if (m_snapshot.Participants.size() <= 1 || m_snapshot.Topics.size() == 1)
     {
         ++m_stats.TopicsPlayed;
         CloseTurnLocked();
@@ -525,6 +525,16 @@ void PartyDialogueService::OnNotifyDialogueVote(const NotifyDialogueVote& acMess
             spdlog::info(
                 "[PartyDialogue] Dropped {}'s pick of topic {} for turn {}, the turn is {}{}", cName, acMessage.Value, acMessage.Seq, m_snapshot.TurnSeq,
                 m_turnClosed ? " (already played)" : "");
+            return;
+        }
+        // A single option: the first click plays it, whoever it's from.
+        if (m_snapshot.Topics.size() == 1 && m_pendingAction.Type == LeaderAction::kNone)
+        {
+            ++m_stats.TopicsPlayed;
+            CloseTurnLocked();
+            m_pendingAction = {LeaderAction::kPlayTopic, acMessage.Value};
+            m_dirty = true;
+            spdlog::info("[PartyDialogue] Turn {}: {} picked the only topic, playing it", m_snapshot.TurnSeq, cName);
             return;
         }
         m_topicVotes[acMessage.PlayerId] = acMessage.Value;
