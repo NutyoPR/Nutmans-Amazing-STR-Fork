@@ -40,7 +40,7 @@ struct OverlayReport;
  *
  * A member who talks to an NPC (not a vendor) with the leader within kRange of them doesn't open a conversation of their
  * own: the leader's game opens it, and everyone in range joins (DialogueService's kMovedToLeader). Without the leader
- * nearby the member keeps their own conversation if it only offers small talk; if it offers a story topic (ClassifyQuest
+ * nearby the member keeps their own conversation if it only offers small talk; if it offers a story topic (IsStoryQuest
  * in the .cpp), the member is told the leader needs to be there.
  *
  * Taking part means being within kRange of the NPC: in the same worldspace outdoors, or in the same cell and on about
@@ -58,8 +58,9 @@ struct PartyDialogueService
 
     TP_NOCOPYMOVE(PartyDialogueService);
 
-    // Players within this distance (game units) of the NPC take part.
-    static constexpr float kRange = 1024.f;
+    // Players within this distance (game units, about 7.3 m) of the NPC take part; the leader too, for a member's story
+    // conversation to move to the leader's game.
+    static constexpr float kRange = 512.f;
     // Indoors, how far above or below the NPC they may be (a cell can span several floors).
     static constexpr float kInteriorHeightLimit = 384.f;
 
