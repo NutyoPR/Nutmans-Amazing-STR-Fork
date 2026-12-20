@@ -1,4 +1,5 @@
 #include <Services/PartyDialogueService.h>
+#include <Services/DialogueService.h>
 
 #include <Services/PartyService.h>
 #include <Services/TransportService.h>
@@ -300,10 +301,10 @@ bool IsSameTopicList(const Vector<DialogueTopic>& acLhs, const Vector<DialogueTo
     return true;
 }
 
-// Vendors are left out of the party's conversations, see PartyDialogueService.
-bool IsVendor(const Actor* apActor) noexcept
+// Vendors and players are left out of the party's conversations, see PartyDialogueService.
+bool IsPrivate(const Actor* apActor) noexcept
 {
-    return apActor && apActor->IsVendor();
+    return DialogueService::IsPrivateConversation(apActor);
 }
 
 // The sneak pose, from the behavior graph as NameTagService reads it. Activating an NPC while sneaking pickpockets them.
@@ -699,13 +700,13 @@ void PartyDialogueService::UpdateLeader(const double aDelta) noexcept
 
     const Actor* pSpeaker = GameDialogueMenu::IsOpen() ? FindConversationSpeaker() : nullptr;
 
-    // A shopkeeper: the leader's conversation stays the leader's own.
-    if (IsVendor(pSpeaker))
+    // A shopkeeper or a player: the leader's conversation stays the leader's own.
+    if (IsPrivate(pSpeaker))
     {
         if (m_vendorFormId != pSpeaker->formID)
         {
             m_vendorFormId = pSpeaker->formID;
-            spdlog::info("[PartyDialogue] Leader is talking to {:X}, a vendor: not shared with the party", pSpeaker->formID);
+            spdlog::info("[PartyDialogue] Leader is talking to {:X}, a vendor or a player: not shared with the party", pSpeaker->formID);
         }
         pSpeaker = nullptr;
     }
@@ -1767,7 +1768,7 @@ void PartyDialogueService::AdjustSpeechCheck(double& aValue) noexcept
         return;
 
     // A shopkeeper's conversation is the leader's own, so is its haggling.
-    if (IsVendor(FindConversationSpeaker()))
+    if (IsPrivate(FindConversationSpeaker()))
         return;
 
     std::scoped_lock lock(m_mutex);
@@ -1813,10 +1814,10 @@ void PartyDialogueService::CheckLocalConversation() noexcept
     if (!pNpc || pNpc->formID == m_routedFormId)
         return;
 
-    // Shopkeepers talk to each player on their own.
-    if (IsVendor(pNpc))
+    // Shopkeepers and players talk to each player on their own.
+    if (IsPrivate(pNpc))
     {
-        spdlog::info("[PartyDialogue] Own conversation with {:X}, a vendor: stays on this game", pNpc->formID);
+        spdlog::info("[PartyDialogue] Own conversation with {:X}, a vendor or a player: stays on this game", pNpc->formID);
         m_routedFormId = pNpc->formID;
         return;
     }
@@ -1872,7 +1873,7 @@ bool PartyDialogueService::CanMoveToLeader(const Actor* apNpc) const noexcept
             return false;
     }
 
-    if (!apNpc || IsVendor(apNpc))
+    if (!apNpc || IsPrivate(apNpc))
         return false;
 
     // Logged until we know why some story conversations open here first instead of on the leader's game.

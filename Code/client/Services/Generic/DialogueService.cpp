@@ -12,6 +12,7 @@
 #include <Messages/NotifyDialogueState.h>
 
 #include <Actor.h>
+#include <Games/ActorExtension.h>
 #include <Games/Misc/MenuTopicManager.h>
 #include <Interface/UI.h>
 #include <World.h>
@@ -64,10 +65,20 @@ bool DialogueService::IsLeaderTalkingTo(const uint32_t aFormId) const noexcept
     return aFormId != 0 && m_leaderPartnerFormId.load(std::memory_order_relaxed) == aFormId;
 }
 
+bool DialogueService::IsPrivateConversation(const Actor* apSpeaker) noexcept
+{
+    if (!apSpeaker)
+        return false;
+
+    // A player's character has no story to share, and the leader's game can't open a conversation with its own player.
+    const ActorExtension* pExtension = const_cast<Actor*>(apSpeaker)->GetExtension();
+    return apSpeaker->IsVendor() || (pExtension && pExtension->IsPlayer());
+}
+
 DialogueService::ConversationVerdict DialogueService::CheckConversationStart(const Actor* apSpeaker, const bool aForceGreet) const noexcept
 {
-    // Solo players and the leader talk freely, and everyone talks to shopkeepers on their own game.
-    if (!apSpeaker || !IsPartyMember() || apSpeaker->IsVendor())
+    // Solo players and the leader talk freely, and everyone talks to shopkeepers and other players on their own game.
+    if (!apSpeaker || !IsPartyMember() || IsPrivateConversation(apSpeaker))
         return ConversationVerdict::kAllow;
 
     // Joining the leader's conversation would play its lines twice and split the dialogue state. Members taking part
@@ -235,9 +246,9 @@ uint32_t DialogueService::FindOwnConversationPartner() const noexcept
     // (1405ef4c0 in 1.7.104) and clears both when it ends (full reset, 1405ee910).
     if (const MenuTopicManager* pManager = MenuTopicManager::Get(); pManager && pManager->menuOpen && pManager->speaker)
     {
-        // Shopkeepers aren't shared: members stay free to talk to them meanwhile.
+        // Shopkeepers and players aren't shared: members stay free to talk to them meanwhile.
         if (const Actor* pSpeaker = Cast<Actor>(TESObjectREFR::GetByHandle(pManager->speaker.handle.iBits)))
-            return pSpeaker->IsVendor() ? 0 : pSpeaker->formID;
+            return IsPrivateConversation(pSpeaker) ? 0 : pSpeaker->formID;
     }
 
     if (m_ownPartnerFormId != 0 && IsConversationSubMenuOpen())
