@@ -130,8 +130,9 @@ struct ScaleformMessageData
 };
 static_assert(offsetof(ScaleformMessageData, pEvent) == 0x10);
 
-// Cancel, which would close the menu: members don't leave the leader's conversation.
-bool IsCloseKey(const UIMessage& acMessage) noexcept
+// Cancel, which would close the menu, pressed (aDown) or released. The movie never gets it: the member steps out for a
+// few seconds instead, see PartyDialogueService::OnMirrorStepOut.
+bool IsCloseKey(const UIMessage& acMessage, bool& aDown) noexcept
 {
     if (acMessage.eType != UIMessage::kScaleformEvent || !acMessage.data)
         return false;
@@ -140,6 +141,7 @@ bool IsCloseKey(const UIMessage& acMessage) noexcept
     if (!pEvent || (pEvent[0] != kGfxKeyDown && pEvent[0] != kGfxKeyUp))
         return false;
 
+    aDown = pEvent[0] == kGfxKeyDown;
     return pEvent[1] == kGfxKeyTab;
 }
 
@@ -315,8 +317,13 @@ void PartyDialogueMenu::Unk_03()
 
 UI_MESSAGE_RESULTS PartyDialogueMenu::ProcessMessage(UIMessage& aMessage)
 {
-    if (IsCloseKey(aMessage))
+    bool down = false;
+    if (IsCloseKey(aMessage, down))
+    {
+        if (down)
+            GetService().OnMirrorStepOut();
         return UI_MESSAGE_RESULTS::kHandled;
+    }
 
     return GetBase<UI_MESSAGE_RESULTS(IMenu*, UIMessage&)>(4)(this, aMessage);
 }
