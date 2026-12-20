@@ -47,11 +47,20 @@ static bool IsMountRef(TESObjectREFR* apRef) noexcept
 
 uint8_t TP_MAKE_THISCALL(HookPerformAction, ActorMediator, TESActionData* apAction)
 {
-    // Action data without an action form (or actor) can't be described to the other players. The engine gets it as it
-    // is. Enderal's MQ05 jail cell sent one for an NPC ("Seducer", 3BE3E) on 2026-12-20, and reading its form ID here
-    // crashed the leader's game.
+    // Action data without an action form (or actor) can't be described to the other players, so it isn't sent. The
+    // engine makes it for actions whose default object Skyrim.esm leaves empty, like "Action Waterwalk Start" (AWWS,
+    // default object 111, read by 37348). Reading its form ID here crashed the leader's game when an NPC in Enderal's
+    // MQ05 jail cell started water walking on 2026-12-20. A remote copy still ignores its own actions, like below.
     if (!apAction || !apAction->actor || !apAction->action)
-        return TiltedPhoques::ThisCall(RealPerformAction, apThis, apAction);
+    {
+        if (apAction && apAction->actor && apAction->actor->GetExtension()->IsRemote() && !g_forceAnimation)
+            return 0;
+
+        const auto cResult = TiltedPhoques::ThisCall(RealPerformAction, apThis, apAction);
+        if (g_forceAnimation)
+            g_forcedActionResult = cResult;
+        return cResult;
+    }
 
     auto pActor = apAction->actor;
     const auto pExtension = pActor->GetExtension();
