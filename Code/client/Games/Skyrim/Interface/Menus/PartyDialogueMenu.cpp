@@ -216,6 +216,18 @@ void PartyDialogueMenu::NotifyPlayerControls(const bool aOpening) noexcept
     const MenuOpenCloseEventData cEvent{BSFixedString("Dialogue Menu"), aOpening};
     s_handler.Get()(pControls + 0x8, &cEvent, nullptr);
 
+    // The HUD's dialogue mode, as the game's dialogue menu sets it: its creator (51520) calls 51620 (140935090,
+    // 140936340 with true) and its close (ProcessMessage 14092a5a0) 51621 (1409350a0, with false), both with
+    // "DialogueMode". 140936340 queues a HUD Menu message (kind 0x17) that switches the HUD to that mode, which hides
+    // the crosshair's activate prompt: without it the NPC's "Talk" prompt sat on top of the menu's speaker name.
+    using THudMode = void(const char* apMode);
+    POINTER_SKYRIMSE(THudMode, s_showHudMode, 51620);
+    POINTER_SKYRIMSE(THudMode, s_hideHudMode, 51621);
+    if (aOpening)
+        s_showHudMode.Get()("DialogueMode");
+    else
+        s_hideHudMode.Get()("DialogueMode");
+
     // No zooming, nor scrolling into or out of first person, while the menu is up: the scroll wheel is the list's. The
     // control map only makes a user event of a key when every control group its mapping needs is enabled (140cef3b0
     // checks the mapping's flags against ControlMap +0x120), so with wheel zoom (0x200) off the wheel makes no Zoom
