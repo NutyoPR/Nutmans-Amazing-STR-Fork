@@ -26,6 +26,8 @@ struct DialogueVoteRequest final : ClientMessage
         // The option the member's selection is on in turn Seq (Value, a topic index; UINT32_MAX for none), shown to the
         // others. Sent when it changes, at most every few frames.
         kHover = 6,
+        // Whether the member is idle (Value 1: no movement or click for a while) or back (0).
+        kIdle = 7,
 
         kCount
     };
