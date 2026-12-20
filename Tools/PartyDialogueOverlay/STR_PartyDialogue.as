@@ -196,17 +196,50 @@ function MakeText(aClip, aName, aDepth, aSize)
    return tf;
 }
 
+// STR's leader crown (skyrim_ui assets/images/group/crown.svg, a 26x26 box), as the party widget and the name tags
+// (NameTagService's DrawPartyCrown) show it: three balls, the points, and the band underneath.
 function Crown(aClip)
 {
+   Ball(aClip,13,4,2);
+   Ball(aClip,2,9,2);
+   Ball(aClip,24,9,2);
    aClip.beginFill(0xFFFFFF,100);
-   aClip.moveTo(0,8);
-   aClip.lineTo(0,2);
-   aClip.lineTo(3,5);
-   aClip.lineTo(5.5,0);
-   aClip.lineTo(8,5);
-   aClip.lineTo(11,2);
-   aClip.lineTo(11,8);
-   aClip.lineTo(0,8);
+   aClip.moveTo(12.09,5.78);
+   aClip.lineTo(8,14);
+   aClip.lineTo(3.53,10.28);
+   aClip.lineTo(2.41,10.97);
+   aClip.lineTo(4.09,19);
+   aClip.lineTo(21.91,19);
+   aClip.lineTo(23.59,10.97);
+   aClip.lineTo(22.47,10.28);
+   aClip.lineTo(18,14);
+   aClip.lineTo(13.91,5.78);
+   aClip.lineTo(12.09,5.78);
+   aClip.endFill();
+   aClip.beginFill(0xFFFFFF,100);
+   aClip.moveTo(4,21);
+   aClip.lineTo(22,21);
+   aClip.lineTo(22,22.5);
+   aClip.curveTo(22,24,20.5,24);
+   aClip.lineTo(5.5,24);
+   aClip.curveTo(4,24,4,22.5);
+   aClip.lineTo(4,21);
+   aClip.endFill();
+}
+
+function Ball(aClip, aX, aY, aRadius)
+{
+   var c = aRadius / Math.cos(Math.PI / 8);
+   aClip.beginFill(0xFFFFFF,100);
+   aClip.moveTo(aX + aRadius,aY);
+   var i = 1;
+   while(i <= 8)
+   {
+      var a = i * Math.PI / 4;
+      var mid = a - Math.PI / 8;
+      aClip.curveTo(aX + Math.cos(mid) * c,aY + Math.sin(mid) * c,aX + Math.cos(a) * aRadius,aY + Math.sin(a) * aRadius);
+      i++;
+   }
    aClip.endFill();
 }
 
@@ -264,6 +297,12 @@ function MakeTag(aIndex)
    tag.crown = tag.createEmptyMovieClip("crown",1);
    Crown(tag.crown);
    tag.crownColor = new Color(tag.crown);
+   // As the name tags size it: 0.8 of the font size, a quarter of it before the name.
+   var fontSize = Math.round(OptionSize() * 0.72);
+   tag.crownSize = fontSize * 0.8;
+   tag.crownGap = fontSize * 0.25;
+   tag.crown._xscale = tag.crownSize / 26 * 100;
+   tag.crown._yscale = tag.crown._xscale;
    tag.tf = MakeText(tag,"tf",2,Math.round(OptionSize() * 0.72));
    // The colour is only written while it fades, so a new tag gets its first one here; the format has none (black).
    tag.color = WHITE;
@@ -606,7 +645,7 @@ function DrawTags(aDelta)
       var confirmed = p.vote >= 0;
       var topic = confirmed ? p.vote : hover;
       var e = listUp && topic >= 0 ? EntryFor(topic) : undefined;
-      var crownWidth = p.leader ? 15 : 0;
+      var crownWidth = p.leader ? tag.crownSize + tag.crownGap : 0;
 
       // Gold when confirmed (with a sweep of light over the crown and name as it turns), grey when idle, white otherwise.
       if(confirmed && tag.shownVote != p.vote)
@@ -650,7 +689,7 @@ function DrawTags(aDelta)
          self.globalToLocal(pt);
          var x = row[key] != undefined ? row[key] : pt.x;
          tag.crown._x = 0;
-         tag.crown._y = (tag.tf._height - 8) / 2;
+         tag.crown._y = (tag.tf._height - tag.crownSize) / 2;
          tag.tf._x = crownWidth;
          tag._x = x;
          tag._y = pt.y;
