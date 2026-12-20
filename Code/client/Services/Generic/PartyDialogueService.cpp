@@ -343,6 +343,12 @@ bool PartyDialogueService::IsMirrorOpen() const noexcept
     return PartyDialogueMenu::Get() != nullptr;
 }
 
+bool PartyDialogueService::IsSharingConversation() const noexcept
+{
+    std::scoped_lock lock(m_mutex);
+    return m_role == Role::kLeader && m_snapshot.InConversation && m_snapshot.Participants.size() > 1;
+}
+
 // ---------------------------------------------------------------------------------------------------------------------
 // Leader
 // ---------------------------------------------------------------------------------------------------------------------
@@ -457,8 +463,6 @@ bool PartyDialogueService::OnLeaderTopicClicked(const uint32_t aTopicIndex, uint
 
     HookTimer timer(m_stats);
 
-    // Alone, or a single option: play it as the game would. A single option is anyone's to click, the leader's or a
-    // member's (see OnNotifyDialogueVote); two or more are voted on.
     // The pick is showing before it plays: nothing to change any more.
     if (m_pendingAction.Type == LeaderAction::kPlayTopic)
     {
@@ -466,7 +470,15 @@ bool PartyDialogueService::OnLeaderTopicClicked(const uint32_t aTopicIndex, uint
         return false;
     }
 
-    const DialogueTopic* pTopic = FindTopicLocked(aTopicIndex);
+    // An option the snapshot doesn't have can't be voted on, or played on the members' menus: the game plays it.
+    if (!FindTopicLocked(aTopicIndex))
+    {
+        spdlog::warn("[PartyDialogue] Turn {}: leader clicked topic {}, which the snapshot doesn't have", m_snapshot.TurnSeq, aTopicIndex);
+        return true;
+    }
+
+    // Alone, or a single option: play it as the game would. A single option is anyone's to click, the leader's or a
+    // member's (see OnNotifyDialogueVote); two or more are voted on.
     if (m_snapshot.Participants.size() <= 1 || m_snapshot.Topics.size() == 1)
     {
         ++m_stats.TopicsPlayed;
@@ -479,8 +491,15 @@ bool PartyDialogueService::OnLeaderTopicClicked(const uint32_t aTopicIndex, uint
 
     const uint32_t cLocalId = m_transport.GetLocalPlayerId();
 
-    // The option the leader already confirmed: the click takes the vote back.
-    if (const auto cIt = m_topicVotes.find(cLocalId); cIt != m_topicVotes.end() && cIt->second == aTopicIndex)
+    // A confirmed vote is taken back by clicking it again, and only then can another option be picked.
+    const auto cIt = m_topicVotes.find(cLocalId);
+    if (cIt != m_topicVotes.end() && cIt->second != aTopicIndex)
+    {
+        m_allowClick = true;
+        spdlog::info("[PartyDialogue] Turn {}: leader clicked topic {} with a vote on {}, ignored", m_snapshot.TurnSeq, aTopicIndex, cIt->second);
+        return false;
+    }
+    if (cIt != m_topicVotes.end())
     {
         m_topicVotes.erase(cIt);
         m_leaderHoldsTopic = false;
@@ -506,10 +525,6 @@ bool PartyDialogueService::OnLeaderTopicClicked(const uint32_t aTopicIndex, uint
         return false;
     }
 
-    NoticeLocked(
-        fmt::format(
-            "{} picked \"{}\", waiting for {}.", GetPlayerName(m_world, cLocalId, cLocalId), pTopic ? pTopic->Text : String("?"), MissingNamesLocked(m_snapshot.TopicVoters))
-            .c_str());
     m_leaderHoldsTopic = true;
     m_allowClick = true;
     spdlog::info(
@@ -552,7 +567,6 @@ bool PartyDialogueService::OnLeaderSkip() noexcept
 
     m_leaderHoldsSkip = true;
     m_allowClick = true;
-    NoticeLocked(fmt::format("{} wants to skip, waiting for {}.", GetPlayerName(m_world, cLocalId, cLocalId), MissingNamesLocked(m_snapshot.SkipVoters)).c_str());
     spdlog::info("[PartyDialogue] Line {}: leader asked to skip, waiting for {} more", m_snapshot.LineSeq, m_snapshot.Participants.size() - m_snapshot.SkipVoters.size());
     return false;
 }
@@ -624,18 +638,20 @@ void PartyDialogueService::OnNotifyDialogueVote(const NotifyDialogueVote& acMess
             spdlog::info("[PartyDialogue] Turn {}: {} picked the only topic, playing it", m_snapshot.TurnSeq, cName);
             return;
         }
-        // The option they already confirmed: the click takes the vote back.
-        if (const auto cIt = m_topicVotes.find(acMessage.PlayerId); cIt != m_topicVotes.end() && cIt->second == acMessage.Value)
+        // A confirmed vote is taken back by clicking it again, and only then can another option be picked.
+        if (const auto cIt = m_topicVotes.find(acMessage.PlayerId); cIt != m_topicVotes.end())
         {
+            if (cIt->second != acMessage.Value)
+            {
+                spdlog::info("[PartyDialogue] Turn {}: {} clicked topic {} with a vote on {}, ignored", m_snapshot.TurnSeq, cName, acMessage.Value, cIt->second);
+                return;
+            }
             m_topicVotes.erase(cIt);
             spdlog::info("[PartyDialogue] Turn {}: {} took back the vote for topic {}", m_snapshot.TurnSeq, cName, acMessage.Value);
             break;
         }
         m_topicVotes[acMessage.PlayerId] = acMessage.Value;
         RefreshVoteListsLocked();
-        // Only while someone is still missing: a vote that completes the turn is told by the result, if at all.
-        if (!HasEveryoneVotedLocked(m_snapshot.TopicVoters))
-            NoticeLocked(fmt::format("{} picked \"{}\", waiting for {}.", cName, pTopic->Text, MissingNamesLocked(m_snapshot.TopicVoters)).c_str());
         spdlog::info("[PartyDialogue] Turn {}: {} picked topic {}", m_snapshot.TurnSeq, cName, acMessage.Value);
         break;
     }
@@ -650,8 +666,6 @@ void PartyDialogueService::OnNotifyDialogueVote(const NotifyDialogueVote& acMess
         if (!m_skipVotes.insert(acMessage.PlayerId).second)
             return;
         RefreshVoteListsLocked();
-        if (!HasEveryoneVotedLocked(m_snapshot.SkipVoters))
-            NoticeLocked(fmt::format("{} wants to skip, waiting for {}.", cName, MissingNamesLocked(m_snapshot.SkipVoters)).c_str());
         spdlog::info("[PartyDialogue] Line {}: {} asked to skip", m_snapshot.LineSeq, cName);
         break;
     case DialogueVoteRequest::kStartConversation:
@@ -1149,21 +1163,6 @@ void PartyDialogueService::CloseTurnLocked() noexcept
     m_snapshot.ListShown = false;
 }
 
-String PartyDialogueService::MissingNamesLocked(const Vector<uint32_t>& acVoters) const noexcept
-{
-    const uint32_t cLocalId = m_transport.GetLocalPlayerId();
-    String names;
-    for (const uint32_t cId : m_snapshot.Participants)
-    {
-        if (Contains(acVoters, cId))
-            continue;
-        if (!names.empty())
-            names += ", ";
-        names += GetPlayerName(m_world, cId, cLocalId);
-    }
-    return names;
-}
-
 void PartyDialogueService::PostToChat(const Vector<String>& acLines) noexcept
 {
     auto& overlay = m_world.GetOverlayService();
@@ -1434,6 +1433,18 @@ void PartyDialogueService::OnMirrorTopicClicked(const uint32_t aTopicIndex) noex
     // The turn on screen, which the clicked index belongs to: the leader's newer snapshot may not be shown yet, and its
     // turn would make this a pick in a list the player hasn't seen (the leader drops it as stale instead).
     const uint32_t cTurn = m_shownSnapshot.TurnSeq;
+
+    // With a confirmed vote on another option only clicking that one (to take it back) does anything; the leader would
+    // drop this anyway.
+    const uint32_t cLocalId = m_transport.GetLocalPlayerId();
+    for (const auto& cTopic : m_shownSnapshot.Topics)
+    {
+        if (cTopic.Index != aTopicIndex && Contains(cTopic.Voters, cLocalId))
+        {
+            spdlog::info("[PartyDialogue] Clicked topic {} with a vote on {}, not sent", aTopicIndex, cTopic.Index);
+            return;
+        }
+    }
 
     spdlog::info("[PartyDialogue] Picked topic {} for turn {}", aTopicIndex, cTurn);
     m_topicVoteSent.emplace(cTurn, Clock::now());

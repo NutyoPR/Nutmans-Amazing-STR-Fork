@@ -170,6 +170,11 @@ void PlayerService::OnPlayerDialogueEvent(const PlayerDialogueEvent& acEvent) co
     if (!partyService.IsInParty())
         return;
 
+    // Everyone in the party's conversation sees the pick in their own dialogue menu; a chat and floating line would only
+    // repeat it.
+    if (m_world.GetPartyDialogueService().IsSharingConversation())
+        return;
+
     PlayerDialogueRequest request{};
     request.Text = acEvent.Text;
 
