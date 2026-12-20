@@ -25,9 +25,10 @@ struct Actor;
  * PartyDialogueMenu, a copy of the dialogue menu, and their clicks come back to the leader as votes:
  *
  * - Topics: the conversation waits until everyone taking part has picked one, then plays a pick chosen at random,
- *   weighted by votes. A single topic is voted on too, so everyone sees what plays.
+ *   weighted by votes. A single topic isn't voted on: the first click, the leader's or a member's, plays it for
+ *   everyone.
  * - Lines: a line is skipped once everyone taking part has asked to skip it.
- * - The leader's click is a vote like anyone's: the leader never goes ahead without the others.
+ * - Otherwise the leader's click is a vote like anyone's: the leader never goes ahead without the others.
  * - Who picked what goes to STR's chat. The leader writes the lines and sends them in the snapshot, so everyone taking
  *   part reads the same thing, and the menus look the same on every game.
  *
