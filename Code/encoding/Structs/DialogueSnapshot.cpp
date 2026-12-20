@@ -2,10 +2,23 @@
 
 #include <TiltedCore/Serialization.hpp>
 
+#include <algorithm>
+
 using TiltedPhoques::Serialization;
 
 namespace
 {
+// A count read from the packet, capped at what the bytes left can hold (every element takes at least one), so a
+// malformed length can't ask for a huge allocation.
+size_t ReadCount(TiltedPhoques::Buffer::Reader& aReader) noexcept
+{
+    const uint64_t cCount = Serialization::ReadVarInt(aReader);
+    const size_t cSize = aReader.GetBuffer()->GetSize();
+    const size_t cPosition = aReader.GetBytePosition();
+    const size_t cLeft = cPosition < cSize ? cSize - cPosition : 0;
+    return static_cast<size_t>(std::min<uint64_t>(cCount, cLeft));
+}
+
 // A party is a handful of players, so ids are sent one by one.
 void WriteIds(TiltedPhoques::Buffer::Writer& aWriter, const Vector<uint32_t>& acIds) noexcept
 {
@@ -16,7 +29,7 @@ void WriteIds(TiltedPhoques::Buffer::Writer& aWriter, const Vector<uint32_t>& ac
 
 void ReadIds(TiltedPhoques::Buffer::Reader& aReader, Vector<uint32_t>& aIds) noexcept
 {
-    aIds.resize(Serialization::ReadVarInt(aReader));
+    aIds.resize(ReadCount(aReader));
     for (auto& id : aIds)
         id = Serialization::ReadVarInt(aReader) & 0xFFFFFFFF;
 }
@@ -83,7 +96,7 @@ void DialogueSnapshot::Deserialize(TiltedPhoques::Buffer::Reader& aReader) noexc
     VoiceReady = Serialization::ReadBool(aReader);
     TurnSeq = Serialization::ReadVarInt(aReader) & 0xFFFFFFFF;
 
-    Topics.resize(Serialization::ReadVarInt(aReader));
+    Topics.resize(ReadCount(aReader));
     for (auto& topic : Topics)
         topic.Deserialize(aReader);
 
@@ -98,7 +111,7 @@ void DialogueSnapshot::Deserialize(TiltedPhoques::Buffer::Reader& aReader) noexc
     PickShown = Serialization::ReadBool(aReader);
     ReadIds(aReader, IdlePlayers);
 
-    Notices.resize(Serialization::ReadVarInt(aReader));
+    Notices.resize(ReadCount(aReader));
     for (auto& notice : Notices)
         notice = Serialization::ReadString(aReader);
 }
