@@ -21,6 +21,7 @@
 #include <Games/Skyrim/Interface/UI.h>
 #include <PlayerCharacter.h>
 #include <Forms/TESObjectCELL.h>
+#include <Systems/SpawnDiagnostics.h>
 #include <Actor.h>
 #include <Structs/ObjectData.h>
 #include <Forms/TESWorldSpace.h>
@@ -51,6 +52,9 @@ namespace
 constexpr double kOutfitSnapshotDelay = 0.25;
 // After this the new outfit isn't coming: the server ignores a living NPC's snapshot without worn items.
 constexpr double kOutfitSnapshotTimeout = 3.0;
+// After a snapshot went out, how long until the worn armor is looked at again. The 2026-12-21 playtest's MQ06 stage 28
+// (Calia's SetOutfit as her scene starts) sent the outfit before it: the member's copy went back to the old clothes.
+constexpr double kOutfitRecheckDelay = 2.0;
 } // namespace
 
 void InventoryService::OnUpdate(const UpdateEvent& acUpdateEvent) noexcept
@@ -68,7 +72,7 @@ void InventoryService::OnOutfitChangeEvent(const OutfitChangeEvent& acEvent) noe
     {
         if (pending.FormId == acEvent.FormId)
         {
-            pending.Age = 0.0;
+            pending = {acEvent.FormId, 0.0};
             return;
         }
     }
@@ -82,7 +86,7 @@ void InventoryService::RunOutfitSnapshots(const double aDelta) noexcept
         [this, aDelta](PendingOutfitSnapshot& aPending)
         {
             aPending.Age += aDelta;
-            if (aPending.Age < kOutfitSnapshotDelay)
+            if (aPending.Age < (aPending.Sent ? kOutfitRecheckDelay : kOutfitSnapshotDelay))
                 return false;
 
             // Only the owner's inventory counts; a remote copy gets the owner's snapshot.
@@ -99,10 +103,18 @@ void InventoryService::RunOutfitSnapshots(const double aDelta) noexcept
 
             auto* pActor = Cast<Actor>(TESForm::GetById(aPending.FormId));
             if (!pLocal || !pActor || !m_transport.IsConnected())
-                return aPending.Age >= kOutfitSnapshotTimeout; // ownership can still arrive after a cell load
+                return aPending.Sent || aPending.Age >= kOutfitSnapshotTimeout; // ownership can still arrive after a cell load
 
             const Inventory inventory = pActor->GetActorInventory();
-            if (!inventory.HasWornItems())
+            const String cWorn = SpawnDiagnostics::DescribeWornArmor(inventory).c_str();
+            if (aPending.Sent)
+            {
+                // Still what was sent: done. Otherwise the outfit was still being put on; the new one goes out too.
+                if (cWorn == aPending.SentWorn)
+                    return true;
+                spdlog::warn("Outfit of local actor {:X} changed after its snapshot, sending it again: worn {} -> {}", pActor->formID, aPending.SentWorn, cWorn);
+            }
+            else if (!inventory.HasWornItems())
             {
                 if (aPending.Age < kOutfitSnapshotTimeout)
                     return false;
@@ -116,8 +128,14 @@ void InventoryService::RunOutfitSnapshots(const double aDelta) noexcept
             request.CurrentInventory = inventory;
             m_transport.Send(request);
 
-            spdlog::info("Outfit of local actor {:X} changed, sending its inventory to the server", pActor->formID);
-            return true;
+            if (aPending.Sent)
+                return true;
+
+            spdlog::info("Outfit of local actor {:X} changed, sending its inventory to the server: worn {}", pActor->formID, cWorn);
+            aPending.Sent = true;
+            aPending.SentWorn = cWorn;
+            aPending.Age = 0.0;
+            return false;
         });
 }
 

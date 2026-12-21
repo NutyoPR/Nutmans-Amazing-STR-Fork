@@ -393,6 +393,11 @@ void OnBaseAppearanceLoaded(const TESNPC* apNpc, const BaseSnapshot& acBefore, u
                 sharerList.empty() ? "none" : sharerList);
 }
 
+std::string DescribeWornArmor(const Inventory& acInventory) noexcept
+{
+    return ListForms(WornArmor(acInventory));
+}
+
 void OnInventoryApplied(Actor* apActor, const Inventory& acCurrent, const Inventory& acNew) noexcept
 {
     if (!apActor || !apActor->GetExtension() || apActor->GetExtension()->IsPlayer())
