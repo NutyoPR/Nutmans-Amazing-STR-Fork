@@ -240,8 +240,8 @@ TEST_CASE("Encoding factory", "[encoding.factory]")
         snapshot.Line = "Watch your step.";
         snapshot.VoiceReady = true;
         snapshot.TurnSeq = 3;
-        snapshot.Topics.push_back({"Who are you?", 0, true, {1, 3}, {2}, true});
-        snapshot.Topics.push_back({"What do you sell?", 4, false, {}, {}, false});
+        snapshot.Topics.push_back({"Who are you?", 0, true, {1, 3}, {2}});
+        snapshot.Topics.push_back({"What do you sell?", 4, false, {}, {}});
         snapshot.SelectedIndex = -1;
         snapshot.ListShown = true;
         snapshot.HideExit = true;
