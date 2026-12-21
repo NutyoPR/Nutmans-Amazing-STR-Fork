@@ -52,8 +52,9 @@ namespace
 constexpr double kOutfitSnapshotDelay = 0.25;
 // After this the new outfit isn't coming: the server ignores a living NPC's snapshot without worn items.
 constexpr double kOutfitSnapshotTimeout = 3.0;
-// After a snapshot went out, how long until the worn armor is looked at again. The 2026-12-21 playtest's MQ06 stage 28
-// (Calia's SetOutfit as her scene starts) sent the outfit before it: the member's copy went back to the old clothes.
+// After a snapshot went out, how long until the worn armor is looked at again. In the 2026-12-21 playtest's MQ06 stage
+// 28 (Calia's SetOutfit as her scene starts) the snapshot still had the old clothes: either it was early or the
+// leader's Calia kept them. The logs of both sends tell which.
 constexpr double kOutfitRecheckDelay = 2.0;
 } // namespace
 
@@ -106,10 +107,13 @@ void InventoryService::RunOutfitSnapshots(const double aDelta) noexcept
                 return aPending.Sent || aPending.Age >= kOutfitSnapshotTimeout; // ownership can still arrive after a cell load
 
             const Inventory inventory = pActor->GetActorInventory();
-            const String cWorn = SpawnDiagnostics::DescribeWornArmor(inventory).c_str();
             if (aPending.Sent)
             {
-                // Still what was sent: done. Otherwise the outfit was still being put on; the new one goes out too.
+                // Nothing worn (mid-change): the snapshot sent stays, the server would ignore this one anyway.
+                if (!inventory.HasWornItems())
+                    return true;
+                // Still what was sent: done. Otherwise the outfit changed since; the new one goes out too.
+                const String cWorn = SpawnDiagnostics::DescribeWornArmor(inventory).c_str();
                 if (cWorn == aPending.SentWorn)
                     return true;
                 spdlog::warn("Outfit of local actor {:X} changed after its snapshot, sending it again: worn {} -> {}", pActor->formID, aPending.SentWorn, cWorn);
@@ -131,9 +135,9 @@ void InventoryService::RunOutfitSnapshots(const double aDelta) noexcept
             if (aPending.Sent)
                 return true;
 
-            spdlog::info("Outfit of local actor {:X} changed, sending its inventory to the server: worn {}", pActor->formID, cWorn);
+            aPending.SentWorn = SpawnDiagnostics::DescribeWornArmor(inventory).c_str();
+            spdlog::info("Outfit of local actor {:X} changed, sending its inventory to the server: worn {}", pActor->formID, aPending.SentWorn);
             aPending.Sent = true;
-            aPending.SentWorn = cWorn;
             aPending.Age = 0.0;
             return false;
         });
@@ -232,7 +236,7 @@ void InventoryService::OnEquipmentChangeEvent(const EquipmentChangeEvent& acEven
 
     m_transport.Send(request);
 
-    spdlog::info("Sending equipment request, item: {:X}, count: {}, target object: {:X}", acEvent.ItemId, acEvent.Count, acEvent.ActorId);
+    spdlog::info("Sending {} request, item: {:X}, count: {}, target object: {:X}", acEvent.Unequip ? "unequip" : "equip", acEvent.ItemId, acEvent.Count, acEvent.ActorId);
 }
 
 void InventoryService::OnNotifyInventoryChanges(const NotifyInventoryChanges& acMessage) noexcept
