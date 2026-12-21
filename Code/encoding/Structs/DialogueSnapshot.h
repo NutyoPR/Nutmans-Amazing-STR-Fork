@@ -12,7 +12,7 @@ struct DialogueTopic
 {
     bool operator==(const DialogueTopic& acRhs) const noexcept
     {
-        return Text == acRhs.Text && Index == acRhs.Index && IsNew == acRhs.IsNew && Voters == acRhs.Voters && Hovering == acRhs.Hovering && Quest == acRhs.Quest;
+        return Text == acRhs.Text && Index == acRhs.Index && IsNew == acRhs.IsNew && Voters == acRhs.Voters && Hovering == acRhs.Hovering;
     }
     bool operator!=(const DialogueTopic& acRhs) const noexcept { return !operator==(acRhs); }
 
@@ -27,8 +27,6 @@ struct DialogueTopic
     Vector<uint32_t> Voters{};
     // Players whose selection is on it (the option they'd click), their names shown next to it.
     Vector<uint32_t> Hovering{};
-    // It moves a quest along (its line sets a stage or an objective; lists in Data/SkyrimTogetherReborn/QuestLines).
-    bool Quest{};
 };
 
 /**

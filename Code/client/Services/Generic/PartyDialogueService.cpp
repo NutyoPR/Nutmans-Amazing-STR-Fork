@@ -23,13 +23,10 @@
 #include <Interface/Menus/DialogueMenu.h>
 #include <Interface/Menus/PartyDialogueMenu.h>
 #include <Interface/UI.h>
-#include <Forms/TESTopicInfo.h>
 #include <Games/TES.h>
 #include <World.h>
 
 #include <cstdlib>
-#include <filesystem>
-#include <fstream>
 
 namespace
 {
@@ -64,9 +61,6 @@ constexpr const char* kOverlayPlay = "_root.DialogueMenu_mc.STR_Party.STR_Play";
 // The load is asynchronous: until the overlay answers, it's loaded again this often, this many times.
 constexpr double kOverlayRetrySeconds = 2.0;
 constexpr uint32_t kOverlayMaxLoads = 5;
-// Lists of the dialogue lines that move a quest along, one "<plugin> <form ID within it>" per line (EnderalAllTogether
-// ships Enderal's, made by its tools/quest_lines.py).
-constexpr const char* kQuestLinesFolder = "Data/SkyrimTogetherReborn/QuestLines";
 
 // Menus of the member's own that keep them out of the leader's conversation while open. All of them are in the
 // game's string table under these names.
@@ -421,7 +415,6 @@ void PartyDialogueService::OnDialogueMenuCall(const char* apMethod, const GFxVal
             return;
         }
 
-        MarkQuestTopicsLocked(topics);
         snapshot.Topics = std::move(topics);
         snapshot.ListShown = false;
         ++snapshot.TurnSeq;
@@ -1534,12 +1527,6 @@ String PartyDialogueService::BuildOverlayState(const DialogueSnapshot& acSnapsho
             state += fmt::format("\nS|{}", tagName(cId)).c_str();
     }
 
-    for (const auto& cTopic : acSnapshot.Topics)
-    {
-        if (cTopic.Quest)
-            state += fmt::format("\nQ|{}", cTopic.Index).c_str();
-    }
-
     return state;
 }
 
@@ -1581,86 +1568,6 @@ void PartyDialogueService::OnMirrorIdle(const bool aIdle) noexcept
     request.VoteKind = DialogueVoteRequest::kIdle;
     request.Value = aIdle ? 1 : 0;
     m_transport.Send(request);
-}
-
-void PartyDialogueService::LoadQuestLinesLocked() noexcept
-{
-    if (m_questLinesLoaded)
-        return;
-    m_questLinesLoaded = true;
-
-    const ModManager* pMods = ModManager::Get();
-    if (!pMods)
-        return;
-
-    std::error_code error;
-    std::filesystem::directory_iterator it(kQuestLinesFolder, error);
-    const std::filesystem::directory_iterator cEnd{};
-    for (; !error && it != cEnd; it.increment(error))
-    {
-        const auto& cPath = it->path();
-        if (cPath.extension() != ".txt")
-            continue;
-
-        std::ifstream file(cPath);
-        std::string line;
-        uint32_t lines = 0;
-        uint32_t unloaded = 0;
-        while (std::getline(file, line))
-        {
-            while (!line.empty() && (line.back() == '\r' || line.back() == ' '))
-                line.pop_back();
-            const size_t cSpace = line.find_last_of(' ');
-            if (line.empty() || line[0] == '#' || cSpace == std::string::npos)
-                continue;
-
-            const std::string cPlugin = line.substr(0, cSpace);
-            char* pEnd = nullptr;
-            const unsigned long cLocal = std::strtoul(line.c_str() + cSpace + 1, &pEnd, 16);
-            if (pEnd == line.c_str() + cSpace + 1 || *pEnd != '\0' || cLocal > 0xFFFFFF)
-            {
-                spdlog::warn("[PartyDialogue] Skipped quest line \"{}\" in {}: not a plugin name and a form id", line, cPath.filename().string());
-                continue;
-            }
-            const Mod* pMod = pMods->GetByName(cPlugin.c_str());
-            if (!pMod || !pMod->IsLoaded())
-            {
-                ++unloaded;
-                continue;
-            }
-            m_questLines.insert(pMod->GetFormId(static_cast<uint32_t>(cLocal)));
-            ++lines;
-        }
-        spdlog::info("[PartyDialogue] Quest lines: {} from {} ({} of plugins not loaded)", lines, cPath.filename().string(), unloaded);
-    }
-}
-
-void PartyDialogueService::MarkQuestTopicsLocked(Vector<DialogueTopic>& aTopics) noexcept
-{
-    LoadQuestLinesLocked();
-    if (m_questLines.empty())
-        return;
-
-    const MenuTopicManager* pManager = MenuTopicManager::Get();
-    if (!pManager || !pManager->pOptions)
-        return;
-
-    // Counted as the menu's topicIndex counts them: every entry, after the first if the menu skips it.
-    const auto* pEntry = &pManager->pOptions->entry;
-    if (pManager->skipFirstOption)
-        pEntry = pEntry->next;
-
-    for (uint32_t index = 0; pEntry && pEntry->data; pEntry = pEntry->next, ++index)
-    {
-        const TESTopicInfo* pInfo = pEntry->data->topicInfo;
-        if (!pInfo || !m_questLines.count(pInfo->formID))
-            continue;
-        for (auto& topic : aTopics)
-        {
-            if (topic.Index == index)
-                topic.Quest = true;
-        }
-    }
 }
 
 void PartyDialogueService::PushOverlay(void* apMovie, const double aDelta) noexcept
