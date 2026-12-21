@@ -135,6 +135,7 @@ function HookClicks()
    menu.STR_OriginalSelectionClick = menu.onSelectionClick;
    menu.onSelectionClick = function()
    {
+      var onList = this.eMenuState == self.TOPIC_LIST_SHOWN;
       self.Active();
       if(self.picked >= 0)
       {
@@ -155,11 +156,32 @@ function HookClicks()
          // to skip the line it plays. Otherwise only the leader's NotifyVoiceReady for that line lets them, and in the
          // playtests a member who picked the only option could never skip its line. The leader's game still only skips
          // once its own menu allows it.
-         if(self.IsMember())
+         if(onList && self.IsMember())
          {
             this.StartProgressTimer();
          }
       }
+   };
+
+   // Temporary, until we know why a member's line could stay unskippable: on a member's game, each voice-ready and
+   // each click with the menu's state. GameDelegate calls OnVoiceReady by name, so the wrapper gets it.
+   menu.STR_OriginalVoiceReady = menu.OnVoiceReady;
+   menu.OnVoiceReady = function()
+   {
+      if(self.IsMember())
+      {
+         self.Report(0,"STR_Log:voice ready, menu state " + this.eMenuState + ", skip allowed " + this.bAllowProgress);
+      }
+      this.STR_OriginalVoiceReady.apply(this,arguments);
+   };
+   menu.STR_OriginalItemSelect = menu.onItemSelect;
+   menu.onItemSelect = function(event)
+   {
+      if(self.IsMember() && (event == undefined || event.keyboardOrMouse != 0))
+      {
+         self.Report(0,"STR_Log:click, menu state " + this.eMenuState + ", skip allowed " + this.bAllowProgress);
+      }
+      this.STR_OriginalItemSelect.apply(this,arguments);
    };
 }
 
@@ -534,6 +556,11 @@ function UpdateSkips()
    self.skipCount.textColor = WHITE;
    self.skipCount._alpha = 70;
    // Tinted towards gold rather than painted over, so the button's art still shows.
+   if(icon == undefined)
+   {
+      return undefined;
+   }
+   icon._alpha = skippedSelf ? 100 : 70;
    var tint = new Color(icon);
    if(skippedSelf)
    {

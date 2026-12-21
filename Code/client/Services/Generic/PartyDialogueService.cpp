@@ -1380,12 +1380,14 @@ void PartyDialogueService::ApplyToMirror(const bool aFull) noexcept
     }
 
     // Lets the player click to skip, unless they already did for this line.
-    if (snapshot.VoiceReady && (cNewLine || !cShown.VoiceReady) && !Contains(snapshot.SkipVoters, cLocalId))
+    const bool cVoiceReadyNow = snapshot.VoiceReady && (cNewLine || !cShown.VoiceReady);
+    const bool cAskedToSkip = Contains(snapshot.SkipVoters, cLocalId);
+    if (cVoiceReadyNow && !cAskedToSkip)
         invoke(GameDialogueMenu::kNotifyVoiceReady);
 
     // Logged until we know whether every line reaches members as ready to skip (the playtests' unskippable lines).
-    if (!aFull && !snapshot.Line.empty() && (cNewLine ? snapshot.VoiceReady : snapshot.VoiceReady && !cShown.VoiceReady))
-        spdlog::info("[PartyDialogue] Line {}: ready to skip{}", snapshot.LineSeq, cNewLine ? " as it came" : "");
+    if (!aFull && !snapshot.Line.empty() && cVoiceReadyNow)
+        spdlog::info("[PartyDialogue] Line {}: ready to skip{}{}", snapshot.LineSeq, cNewLine ? " as it came" : "", cAskedToSkip ? " (already asked, not passed on)" : "");
     else if (!aFull && cNewLine && !snapshot.Line.empty())
         spdlog::info("[PartyDialogue] Line {}: shown, not ready to skip yet", snapshot.LineSeq);
 

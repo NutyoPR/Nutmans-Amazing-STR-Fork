@@ -94,7 +94,8 @@ DialogueService::ConversationVerdict DialogueService::CheckConversationStart(con
 
     // A talk the engine queued (the player talked to an NPC who was still talking) starts from the AI update, off the
     // main thread, where nothing in the world's entities can be looked at.
-    const bool cQueuedTalk = !aForceGreet && GetCurrentThreadId() != m_mainThreadId.load(std::memory_order_relaxed) && IsQueuedTalk(apSpeaker);
+    const bool cOffMainThread = GetCurrentThreadId() != m_mainThreadId.load(std::memory_order_relaxed);
+    const bool cQueuedTalk = !aForceGreet && IsQueuedTalk(apSpeaker);
 
     // Joining the leader's conversation would play its lines twice and split the dialogue state. Members taking part
     // already have it in the party's dialogue menu. A queued talk is dropped, or it opens here once the leader's ends.
@@ -111,10 +112,8 @@ DialogueService::ConversationVerdict DialogueService::CheckConversationStart(con
     // The member talks to them: with the leader nearby the conversation is the party's from the start, instead of
     // opening here first (its greeting played on this game, then the leader took over). It looks through the world's
     // entities, so a queued talk waits for the main thread to decide; a script on another thread just opens it.
-    if (cQueuedTalk)
-        return CheckQueuedTalk(apSpeaker->formID);
-    if (GetCurrentThreadId() != m_mainThreadId.load(std::memory_order_relaxed))
-        return ConversationVerdict::kAllow;
+    if (cOffMainThread)
+        return cQueuedTalk ? CheckQueuedTalk(apSpeaker->formID) : ConversationVerdict::kAllow;
 
     if (m_world.GetPartyDialogueService().CanMoveToLeader(apSpeaker))
         return ConversationVerdict::kMovedToLeader;
@@ -132,12 +131,21 @@ void DialogueService::OnConversationRefused(const Actor* apSpeaker, const Conver
     if (aVerdict == ConversationVerdict::kMovedToLeader)
     {
         m_world.GetPartyDialogueService().MoveToLeader(apSpeaker);
+        // A queued talk the engine retried on the main thread: dropped here, as off it.
+        if (IsQueuedTalk(apSpeaker))
+            CancelQueuedTalk(apSpeaker);
         return;
     }
 
     if (aVerdict == ConversationVerdict::kCancelQueuedTalk)
     {
         CancelQueuedTalk(apSpeaker);
+        {
+            std::scoped_lock lock(m_queuedTalkMutex);
+            if (m_queuedTalk.FormId == apSpeaker->formID)
+                m_queuedTalk = {};
+        }
+        spdlog::info("[DialogueService] Dropped the queued talk with {:X}: {}", apSpeaker->formID, IsLeaderTalkingTo(apSpeaker->formID) ? "the leader is talking to them" : "moved to the leader's game");
         return;
     }
 
@@ -173,7 +181,8 @@ DialogueService::ConversationVerdict DialogueService::CheckQueuedTalk(const uint
 
     switch (m_queuedTalk.Decision)
     {
-    case QueuedTalk::State::kStayHere: m_queuedTalk = {}; return ConversationVerdict::kAllow;
+    // Kept until it times out: the engine can retry a start that still fails, and it would be decided again each time.
+    case QueuedTalk::State::kStayHere: return ConversationVerdict::kAllow;
     case QueuedTalk::State::kMoved: m_queuedTalk = {}; return ConversationVerdict::kCancelQueuedTalk;
     default: return ConversationVerdict::kAwaitingDecision;
     }
