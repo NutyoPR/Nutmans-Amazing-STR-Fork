@@ -1383,6 +1383,12 @@ void PartyDialogueService::ApplyToMirror(const bool aFull) noexcept
     if (snapshot.VoiceReady && (cNewLine || !cShown.VoiceReady) && !Contains(snapshot.SkipVoters, cLocalId))
         invoke(GameDialogueMenu::kNotifyVoiceReady);
 
+    // Logged until we know whether every line reaches members as ready to skip (the playtests' unskippable lines).
+    if (!aFull && !snapshot.Line.empty() && (cNewLine ? snapshot.VoiceReady : snapshot.VoiceReady && !cShown.VoiceReady))
+        spdlog::info("[PartyDialogue] Line {}: ready to skip{}", snapshot.LineSeq, cNewLine ? " as it came" : "");
+    else if (!aFull && cNewLine && !snapshot.Line.empty())
+        spdlog::info("[PartyDialogue] Line {}: shown, not ready to skip yet", snapshot.LineSeq);
+
     {
         std::scoped_lock lock(m_mutex);
         m_stats.MirrorInvokes += invokes;
@@ -1524,7 +1530,7 @@ String PartyDialogueService::BuildOverlayState(const DialogueSnapshot& acSnapsho
         }
 
         for (const uint32_t cId : acSnapshot.SkipVoters)
-            state += fmt::format("\nS|{}", tagName(cId)).c_str();
+            state += fmt::format("\nS|{}|{}", tagName(cId), cId == cLocalId ? 1 : 0).c_str();
     }
 
     return state;
