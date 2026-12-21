@@ -8,6 +8,7 @@ struct NotifyObjectInventoryChanges;
 struct NotifyInventoryChanges;
 struct InventoryChangeEvent;
 struct EquipmentChangeEvent;
+struct OutfitChangeEvent;
 struct NotifyEquipmentChanges;
 struct NotifyInventorySnapshot;
 struct Inventory;
@@ -43,6 +44,10 @@ struct InventoryService
      * @brief Sends out equipment changes made by the local client.
      */
     void OnEquipmentChangeEvent(const EquipmentChangeEvent& acEvent) noexcept;
+    /**
+     * @brief Marks a local actor whose outfit changed, see RunOutfitSnapshots.
+     */
+    void OnOutfitChangeEvent(const OutfitChangeEvent& acEvent) noexcept;
 
     /**
      * @brief Applies inventory changes sent by the server.
@@ -72,6 +77,10 @@ private:
      * and if so, send the new states to the server.
      */
     void RunWeaponStateUpdates() noexcept;
+    /**
+     * @brief Sends the whole inventory of local actors whose outfit changed, once the new outfit is worn.
+     */
+    void RunOutfitSnapshots(double aDelta) noexcept;
 
     World& m_world;
     entt::dispatcher& m_dispatcher;
@@ -80,6 +89,7 @@ private:
     entt::scoped_connection m_updateConnection;
     entt::scoped_connection m_inventoryConnection;
     entt::scoped_connection m_equipmentConnection;
+    entt::scoped_connection m_outfitConnection;
     entt::scoped_connection m_inventoryChangeConnection;
     entt::scoped_connection m_equipmentChangeConnection;
     entt::scoped_connection m_inventorySnapshotConnection;

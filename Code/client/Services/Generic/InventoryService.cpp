@@ -7,12 +7,14 @@
 #include <Messages/RequestEquipmentChanges.h>
 #include <Messages/NotifyEquipmentChanges.h>
 #include <Messages/NotifyInventorySnapshot.h>
+#include <Messages/RequestInventorySnapshot.h>
 #include <Messages/DrawWeaponRequest.h>
 #include <Messages/NotifyDrawWeapon.h>
 
 #include <Events/UpdateEvent.h>
 #include <Events/InventoryChangeEvent.h>
 #include <Events/EquipmentChangeEvent.h>
+#include <Events/OutfitChangeEvent.h>
 
 #include <World.h>
 #include <Systems/OwnershipSystem.h>
@@ -37,14 +39,85 @@ InventoryService::InventoryService(World& aWorld, entt::dispatcher& aDispatcher,
     m_updateConnection = m_dispatcher.sink<UpdateEvent>().connect<&InventoryService::OnUpdate>(this);
     m_inventoryConnection = m_dispatcher.sink<InventoryChangeEvent>().connect<&InventoryService::OnInventoryChangeEvent>(this);
     m_equipmentConnection = m_dispatcher.sink<EquipmentChangeEvent>().connect<&InventoryService::OnEquipmentChangeEvent>(this);
+    m_outfitConnection = m_dispatcher.sink<OutfitChangeEvent>().connect<&InventoryService::OnOutfitChangeEvent>(this);
     m_inventoryChangeConnection = m_dispatcher.sink<NotifyInventoryChanges>().connect<&InventoryService::OnNotifyInventoryChanges>(this);
     m_equipmentChangeConnection = m_dispatcher.sink<NotifyEquipmentChanges>().connect<&InventoryService::OnNotifyEquipmentChanges>(this);
     m_inventorySnapshotConnection = m_dispatcher.sink<NotifyInventorySnapshot>().connect<&InventoryService::OnNotifyInventorySnapshot>(this);
 }
 
+namespace
+{
+// A snapshot waits this long for queued equips of the new outfit to land.
+constexpr double kOutfitSnapshotDelay = 0.25;
+// After this the new outfit isn't coming: the server ignores a living NPC's snapshot without worn items.
+constexpr double kOutfitSnapshotTimeout = 3.0;
+} // namespace
+
 void InventoryService::OnUpdate(const UpdateEvent& acUpdateEvent) noexcept
 {
     RunWeaponStateUpdates();
+    RunOutfitSnapshots(acUpdateEvent.Delta);
+}
+
+void InventoryService::OnOutfitChangeEvent(const OutfitChangeEvent& acEvent) noexcept
+{
+    if (!m_transport.IsConnected())
+        return;
+
+    // Only the owner's inventory counts; a remote copy gets the owner's snapshot.
+    auto view = m_world.view<FormIdComponent, LocalComponent>();
+    for (const auto entity : view)
+    {
+        if (view.get<FormIdComponent>(entity).Id == acEvent.FormId)
+        {
+            m_world.emplace_or_replace<PendingOutfitSnapshotComponent>(entity);
+            return;
+        }
+    }
+}
+
+void InventoryService::RunOutfitSnapshots(const double aDelta) noexcept
+{
+    Vector<entt::entity> done;
+
+    auto view = m_world.view<PendingOutfitSnapshotComponent, FormIdComponent>();
+    for (const auto entity : view)
+    {
+        auto& pending = view.get<PendingOutfitSnapshotComponent>(entity);
+        pending.Age += aDelta;
+        if (pending.Age < kOutfitSnapshotDelay)
+            continue;
+
+        const auto* pLocal = m_world.try_get<LocalComponent>(entity);
+        auto* pActor = Cast<Actor>(TESForm::GetById(view.get<FormIdComponent>(entity).Id));
+        if (!pLocal || !pActor || !m_transport.IsConnected())
+        {
+            done.push_back(entity);
+            continue;
+        }
+
+        const Inventory inventory = pActor->GetActorInventory();
+        if (!inventory.HasWornItems() && pending.Age < kOutfitSnapshotTimeout)
+            continue;
+
+        done.push_back(entity);
+        if (!inventory.HasWornItems())
+        {
+            spdlog::warn("The new outfit of local actor {:X} isn't worn, not sending its inventory", pActor->formID);
+            continue;
+        }
+
+        RequestInventorySnapshot request{};
+        request.ServerId = pLocal->Id;
+        request.OwnershipEpoch = pLocal->OwnershipEpoch;
+        request.CurrentInventory = inventory;
+        m_transport.Send(request);
+
+        spdlog::info("Outfit of local actor {:X} changed, sending its inventory to the server", pActor->formID);
+    }
+
+    for (const auto entity : done)
+        m_world.remove<PendingOutfitSnapshotComponent>(entity);
 }
 
 void InventoryService::OnInventoryChangeEvent(const InventoryChangeEvent& acEvent) noexcept

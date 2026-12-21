@@ -16,6 +16,7 @@
 #include <Components/CacheComponent.h>
 #include <Components/WaitingFor3D.h>
 #include <Components/PendingInventoryComponent.h>
+#include <Components/PendingOutfitSnapshotComponent.h>
 #include <Components/ActorValuesComponent.h>
 #include <Components/ObjectComponent.h>
 #include <Components/PlayerComponent.h>
