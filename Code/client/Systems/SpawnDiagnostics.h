@@ -39,7 +39,4 @@ void OnBaseAppearanceLoaded(const TESNPC* apNpc, const BaseSnapshot& acBefore, u
 
 // Actor::SetActorInventory is about to replace acCurrent with acNew on apActor.
 void OnInventoryApplied(Actor* apActor, const Inventory& acCurrent, const Inventory& acNew) noexcept;
-
-// The armor worn in acInventory, as "Name(id), ...", sorted by form ID ("nothing" when none).
-std::string DescribeWornArmor(const Inventory& acInventory) noexcept;
 } // namespace SpawnDiagnostics
