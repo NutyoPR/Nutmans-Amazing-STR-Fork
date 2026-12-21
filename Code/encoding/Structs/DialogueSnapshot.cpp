@@ -42,7 +42,6 @@ void DialogueTopic::Serialize(TiltedPhoques::Buffer::Writer& aWriter) const noex
     Serialization::WriteBool(aWriter, IsNew);
     WriteIds(aWriter, Voters);
     WriteIds(aWriter, Hovering);
-    Serialization::WriteBool(aWriter, Quest);
 }
 
 void DialogueTopic::Deserialize(TiltedPhoques::Buffer::Reader& aReader) noexcept
@@ -52,7 +51,6 @@ void DialogueTopic::Deserialize(TiltedPhoques::Buffer::Reader& aReader) noexcept
     IsNew = Serialization::ReadBool(aReader);
     ReadIds(aReader, Voters);
     ReadIds(aReader, Hovering);
-    Quest = Serialization::ReadBool(aReader);
 }
 
 void DialogueSnapshot::Serialize(TiltedPhoques::Buffer::Writer& aWriter) const noexcept

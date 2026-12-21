@@ -12,7 +12,6 @@
 //   shortened (to 5 letters at least), then the last ones fold into "+N" (gold if one of them confirmed). The leader,
 //   this player and confirmed votes are the last to fold.
 // - the pick in gold with the same sweep, the rest dimmed and the names on the other options fading, before it plays
-// - a small mark before options whose line moves a quest along
 // - under the subtitle while a line plays: "Skip", the button's icon and how many asked, as in "Skip (M1) 1/3"
 //
 // Build: Tools/PartyDialogueOverlay/build.sh (FFDec compiles this into frame 1).
@@ -29,7 +28,6 @@ var WHITE = 0xF2EEE6;
 var GREY = 0x77736C;
 var GOLD = 0xD9B55E;
 var DIM = 0x4A4A4A;
-var QUEST_MARK = 0xCFC6A8;
 var IDLE_MS = 5000;
 var NAME_FONT = "$EverywhereFont";
 
@@ -38,7 +36,6 @@ var picked = -1;          // topic index the vote picked, shown in gold until it
 var players = [];         // {name, hover, vote, idle, leader, self}, in the party's order
 var skipIconName;        // the skip button's icon now shown, see SkipIcon
 var skips = [];           // who asked to skip the line (only counted)
-var quest = {};           // topic index -> true for options that move a quest along
 var tags = [];            // a name clip per player
 var mores = [];           // "+N" clips, one per option whose names don't all fit
 var widths = {};          // name text -> its width in the tags' font, see Measure
@@ -55,7 +52,7 @@ function Report(aNumber, aTag)
    gfx.io.GameDelegate.call("TopicClicked",[aNumber,aTag]);
 }
 
-// "M|voting|picked", "P|name|hover|vote|idle|leader|self" per player, "S|name" per skip, "Q|topic" per quest option.
+// "M|voting|picked", "P|name|hover|vote|idle|leader|self" per player, "S|name" per skip.
 function STR_Update(aState)
 {
    var lines = String(aState).split("\n");
@@ -64,7 +61,6 @@ function STR_Update(aState)
    var newPicked = Number(head[2]);
    players = [];
    skips = [];
-   quest = {};
    var i = 1;
    while(i < lines.length)
    {
@@ -76,10 +72,6 @@ function STR_Update(aState)
       else if(f[0] == "S")
       {
          skips.push(f[1]);
-      }
-      else if(f[0] == "Q")
-      {
-         quest[f[1]] = true;
       }
       i++;
    }
@@ -378,17 +370,6 @@ function EntryFor(aTopicIndex)
    return undefined;
 }
 
-function Diamond(aClip, aX, aY, aRadius, aColor)
-{
-   aClip.beginFill(aColor,85);
-   aClip.moveTo(aX,aY - aRadius);
-   aClip.lineTo(aX + aRadius,aY);
-   aClip.lineTo(aX,aY + aRadius);
-   aClip.lineTo(aX - aRadius,aY);
-   aClip.lineTo(aX,aY - aRadius);
-   aClip.endFill();
-}
-
 function DrawEntries()
 {
    var i = 0;
@@ -397,17 +378,8 @@ function DrawEntries()
       var e = list.GetClipByIndex(i);
       if(e != undefined && e.textField != undefined)
       {
-         if(e.STR_Mark == undefined)
-         {
-            e.createEmptyMovieClip("STR_Mark",16002);
-         }
          var tf = e.textField;
          var entry = e._visible && e.itemIndex != undefined ? list.EntriesA[e.itemIndex] : undefined;
-         e.STR_Mark.clear();
-         if(entry != undefined && quest[String(entry.topicIndex)])
-         {
-            Diamond(e.STR_Mark,TextLeft(tf) - 14,tf._y + 2 + FirstLineHeight(tf) / 2,4,QUEST_MARK);
-         }
          if(picked >= 0 && entry != undefined)
          {
             tf.textColor = entry.topicIndex == picked ? GOLD : DIM;

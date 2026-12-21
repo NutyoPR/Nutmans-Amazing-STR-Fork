@@ -218,11 +218,6 @@ private:
     void OnLeaderIdle(bool aIdle) noexcept;
     void OnMirrorHover(int32_t aTopicIndex) noexcept;
     void OnMirrorIdle(bool aIdle) noexcept;
-    // Marks the topics whose line moves a quest along, from the dialogue menu's options (the game holds their lock while
-    // it fills the menu, which is when this runs).
-    void MarkQuestTopicsLocked(Vector<DialogueTopic>& aTopics) noexcept;
-    // Reads Data/SkyrimTogetherReborn/QuestLines/*.txt once: "<plugin> <form ID within it>" per line.
-    void LoadQuestLinesLocked() noexcept;
     // Loads the overlay into apMovie if it isn't there, and sends it m_overlayWanted when that changed. Main thread.
     void PushOverlay(void* apMovie, double aDelta) noexcept;
     // Plays the pick on the menu as a click would (its animation); the game plays the topic itself.
@@ -279,9 +274,6 @@ private:
     // Topic index each player's selection is on this turn, by player id.
     Map<uint32_t, uint32_t> m_hovers{};
     TiltedPhoques::Set<uint32_t> m_idlePlayers{};
-    // Form IDs of the lines that move a quest along.
-    TiltedPhoques::Set<uint32_t> m_questLines{};
-    bool m_questLinesLoaded{false};
     // Seconds before m_pendingAction runs (a pick is shown in gold first).
     double m_actionDelay{0.0};
     // The leader clicked and the click is held for the vote.

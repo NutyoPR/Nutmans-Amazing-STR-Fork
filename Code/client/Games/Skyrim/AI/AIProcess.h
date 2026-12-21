@@ -4,6 +4,7 @@ struct TESForm;
 struct MiddleProcess;
 struct TESAmmo;
 struct bhkCharacterController;
+struct HighProcessData;
 
 struct AIProcess
 {
@@ -15,7 +16,7 @@ struct AIProcess
 
     void* unk0;
     MiddleProcess* middleProcess;
-    void* unk8;
+    HighProcessData* high; // 0x10, CommonLib's AIProcess::high
     void* packageLock;
     struct TESPackage* package;
     uint32_t unk10[7];
@@ -34,7 +35,19 @@ struct HighProcessData
     uint8_t pad0[0x218];
     char* strVoiceSubtitle;
     GameArray<std::tuple<uint32_t, void*>> KnowledgeArray; // BSTuple, std::tuple is prolly wrong
+    uint8_t pad238[0x463 - 0x238];
+    // A conversation with the player waiting to start (a queued greet). Queued by 140702600 (ID 39606), e.g. when the
+    // player talks to an NPC who's still talking. The AI update (140704c70, ID 39637) calls SetDialogueWithPlayer(true,
+    // greetIsForce, topic at +0x270) while greetPending is set, off the main thread, and clears it once that succeeds.
+    // Verified in 1.7.104.
+    bool greetIsForce; // 0x463
+    bool greetPending; // 0x464
 };
+
+static_assert(offsetof(HighProcessData, KnowledgeArray) == 0x220);
+static_assert(offsetof(HighProcessData, greetIsForce) == 0x463);
+static_assert(offsetof(HighProcessData, greetPending) == 0x464);
 
 static_assert(offsetof(AIProcess, movementType) == 0x137);
 static_assert(offsetof(AIProcess, middleProcess) == 0x8);
+static_assert(offsetof(AIProcess, high) == 0x10);
