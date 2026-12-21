@@ -64,60 +64,61 @@ void InventoryService::OnOutfitChangeEvent(const OutfitChangeEvent& acEvent) noe
     if (!m_transport.IsConnected())
         return;
 
-    // Only the owner's inventory counts; a remote copy gets the owner's snapshot.
-    auto view = m_world.view<FormIdComponent, LocalComponent>();
-    for (const auto entity : view)
+    for (auto& pending : m_pendingOutfitSnapshots)
     {
-        if (view.get<FormIdComponent>(entity).Id == acEvent.FormId)
+        if (pending.FormId == acEvent.FormId)
         {
-            m_world.emplace_or_replace<PendingOutfitSnapshotComponent>(entity);
+            pending.Age = 0.0;
             return;
         }
     }
+    m_pendingOutfitSnapshots.push_back({acEvent.FormId, 0.0});
 }
 
 void InventoryService::RunOutfitSnapshots(const double aDelta) noexcept
 {
-    Vector<entt::entity> done;
-
-    auto view = m_world.view<PendingOutfitSnapshotComponent, FormIdComponent>();
-    for (const auto entity : view)
-    {
-        auto& pending = view.get<PendingOutfitSnapshotComponent>(entity);
-        pending.Age += aDelta;
-        if (pending.Age < kOutfitSnapshotDelay)
-            continue;
-
-        const auto* pLocal = m_world.try_get<LocalComponent>(entity);
-        auto* pActor = Cast<Actor>(TESForm::GetById(view.get<FormIdComponent>(entity).Id));
-        if (!pLocal || !pActor || !m_transport.IsConnected())
+    std::erase_if(
+        m_pendingOutfitSnapshots,
+        [this, aDelta](PendingOutfitSnapshot& aPending)
         {
-            done.push_back(entity);
-            continue;
-        }
+            aPending.Age += aDelta;
+            if (aPending.Age < kOutfitSnapshotDelay)
+                return false;
 
-        const Inventory inventory = pActor->GetActorInventory();
-        if (!inventory.HasWornItems() && pending.Age < kOutfitSnapshotTimeout)
-            continue;
+            // Only the owner's inventory counts; a remote copy gets the owner's snapshot.
+            const LocalComponent* pLocal = nullptr;
+            auto view = m_world.view<FormIdComponent, LocalComponent>();
+            for (const auto entity : view)
+            {
+                if (view.get<FormIdComponent>(entity).Id == aPending.FormId)
+                {
+                    pLocal = &view.get<LocalComponent>(entity);
+                    break;
+                }
+            }
 
-        done.push_back(entity);
-        if (!inventory.HasWornItems())
-        {
-            spdlog::warn("The new outfit of local actor {:X} isn't worn, not sending its inventory", pActor->formID);
-            continue;
-        }
+            auto* pActor = Cast<Actor>(TESForm::GetById(aPending.FormId));
+            if (!pLocal || !pActor || !m_transport.IsConnected())
+                return aPending.Age >= kOutfitSnapshotTimeout; // ownership can still arrive after a cell load
 
-        RequestInventorySnapshot request{};
-        request.ServerId = pLocal->Id;
-        request.OwnershipEpoch = pLocal->OwnershipEpoch;
-        request.CurrentInventory = inventory;
-        m_transport.Send(request);
+            const Inventory inventory = pActor->GetActorInventory();
+            if (!inventory.HasWornItems())
+            {
+                if (aPending.Age < kOutfitSnapshotTimeout)
+                    return false;
+                spdlog::warn("The new outfit of local actor {:X} isn't worn, not sending its inventory", pActor->formID);
+                return true;
+            }
 
-        spdlog::info("Outfit of local actor {:X} changed, sending its inventory to the server", pActor->formID);
-    }
+            RequestInventorySnapshot request{};
+            request.ServerId = pLocal->Id;
+            request.OwnershipEpoch = pLocal->OwnershipEpoch;
+            request.CurrentInventory = inventory;
+            m_transport.Send(request);
 
-    for (const auto entity : done)
-        m_world.remove<PendingOutfitSnapshotComponent>(entity);
+            spdlog::info("Outfit of local actor {:X} changed, sending its inventory to the server", pActor->formID);
+            return true;
+        });
 }
 
 void InventoryService::OnInventoryChangeEvent(const InventoryChangeEvent& acEvent) noexcept

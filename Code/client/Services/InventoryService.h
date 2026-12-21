@@ -45,7 +45,7 @@ struct InventoryService
      */
     void OnEquipmentChangeEvent(const EquipmentChangeEvent& acEvent) noexcept;
     /**
-     * @brief Marks a local actor whose outfit changed, see RunOutfitSnapshots.
+     * @brief Notes an actor whose outfit changed, see RunOutfitSnapshots.
      */
     void OnOutfitChangeEvent(const OutfitChangeEvent& acEvent) noexcept;
 
@@ -78,9 +78,19 @@ private:
      */
     void RunWeaponStateUpdates() noexcept;
     /**
-     * @brief Sends the whole inventory of local actors whose outfit changed, once the new outfit is worn.
+     * @brief Sends the whole inventory of actors whose outfit changed, once the new outfit is worn, if this client owns
+     * them by then.
      */
     void RunOutfitSnapshots(double aDelta) noexcept;
+
+    // Actors whose outfit a script changed. By form ID: a cell load can replace the actor's entity, or move its
+    // ownership, in the moment the script runs.
+    struct PendingOutfitSnapshot
+    {
+        uint32_t FormId;
+        double Age;
+    };
+    Vector<PendingOutfitSnapshot> m_pendingOutfitSnapshots;
 
     World& m_world;
     entt::dispatcher& m_dispatcher;
