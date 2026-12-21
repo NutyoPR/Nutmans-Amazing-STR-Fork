@@ -162,27 +162,6 @@ function HookClicks()
          }
       }
    };
-
-   // Temporary, until we know why a member's line could stay unskippable: on a member's game, each voice-ready and
-   // each click with the menu's state. GameDelegate calls OnVoiceReady by name, so the wrapper gets it.
-   menu.STR_OriginalVoiceReady = menu.OnVoiceReady;
-   menu.OnVoiceReady = function()
-   {
-      if(self.IsMember())
-      {
-         self.Report(0,"STR_Log:voice ready, menu state " + this.eMenuState + ", skip allowed " + this.bAllowProgress);
-      }
-      this.STR_OriginalVoiceReady.apply(this,arguments);
-   };
-   menu.STR_OriginalItemSelect = menu.onItemSelect;
-   menu.onItemSelect = function(event)
-   {
-      if(self.IsMember() && (event == undefined || event.keyboardOrMouse != 0))
-      {
-         self.Report(0,"STR_Log:click, menu state " + this.eMenuState + ", skip allowed " + this.bAllowProgress);
-      }
-      this.STR_OriginalItemSelect.apply(this,arguments);
-   };
 }
 
 // This game shows a party member's copy of the leader's conversation.
