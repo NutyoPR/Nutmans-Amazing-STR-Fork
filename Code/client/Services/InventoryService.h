@@ -89,6 +89,9 @@ private:
     {
         uint32_t FormId;
         double Age;
+        // Sent once; the armor it said was worn, checked again a moment later.
+        bool Sent = false;
+        String SentWorn{};
     };
     Vector<PendingOutfitSnapshot> m_pendingOutfitSnapshots;
 
