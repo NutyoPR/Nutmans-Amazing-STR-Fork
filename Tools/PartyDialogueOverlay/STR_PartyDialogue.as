@@ -6,13 +6,14 @@
 // this player is on ("STR_Hover"), whether they went idle ("STR_Idle"), and log lines ("STR_Log:...").
 //
 // What it shows:
-// - each player's name next to the option they're on, white; grey after a while without moving; gold, with a sweep of
-//   light, once they confirm (click) it. Clicking the confirmed option again takes the vote back. The leader's name
+// - each player's name next to the option they're on, white; grey after a while without moving; gold once they
+//   confirm (click) it. Clicking the confirmed option again takes the vote back. The leader's name
 //   has a crown. When an option's names don't fit before the screen's edge, the gaps shrink, then the names are
 //   shortened (to 5 letters at least), then the last ones fold into "+N" (gold if one of them confirmed). The leader,
 //   this player and confirmed votes are the last to fold.
-// - the pick in gold with the same sweep, the rest dimmed and the names on the other options fading, before it plays
-// - under the subtitle while a line plays: "Skip", the button's icon and how many asked, as in "Skip (M1) 1/3"
+// - the pick in gold, the rest dimmed and the names on the other options fading, before it plays
+// - under the subtitle while a line plays: "Skip", the button's icon and how many asked, as in "Skip (M1) 1/3"; the
+//   button turns gold once this player asked
 //
 // Build: Tools/PartyDialogueOverlay/build.sh (FFDec compiles this into frame 1).
 
@@ -32,6 +33,7 @@ var IDLE_MS = 5000;
 var NAME_FONT = "$EverywhereFont";
 
 var voteMode = false;     // two or more options and players: a click is a vote, the list stays up
+var skippedSelf = false;  // this player asked to skip the line
 var picked = -1;          // topic index the vote picked, shown in gold until it plays
 var players = [];         // {name, hover, vote, idle, leader, self}, in the party's order
 var skipIconName;        // the skip button's icon now shown, see SkipIcon
@@ -45,7 +47,6 @@ var lastMouseY = 0;
 var lastActive = getTimer();
 var localIdle = false;
 var lastFrame = getTimer();
-var pickSheen = undefined;
 
 function Report(aNumber, aTag)
 {
@@ -61,6 +62,7 @@ function STR_Update(aState)
    var newPicked = Number(head[2]);
    players = [];
    skips = [];
+   skippedSelf = false;
    var i = 1;
    while(i < lines.length)
    {
@@ -72,6 +74,7 @@ function STR_Update(aState)
       else if(f[0] == "S")
       {
          skips.push(f[1]);
+         skippedSelf = skippedSelf || f[2] == "1";
       }
       i++;
    }
@@ -80,7 +83,6 @@ function STR_Update(aState)
       if(newPicked >= 0 && menu.eMenuState == TOPIC_LIST_SHOWN)
       {
          list.SetSelectedTopic(newPicked);
-         StartPickSheen(newPicked);
       }
       else if(picked >= 0)
       {
@@ -149,8 +151,31 @@ function HookClicks()
       {
          // Some menus pass the click along (Veldun's: whether it was the mouse).
          this.STR_OriginalSelectionClick.apply(this,arguments);
+         // A member's click on the only option: as after a vote click, the timer lets them click again, here to ask
+         // to skip the line it plays. Otherwise only the leader's NotifyVoiceReady for that line lets them, and in the
+         // playtests a member who picked the only option could never skip its line. The leader's game still only skips
+         // once its own menu allows it.
+         if(self.IsMember())
+         {
+            this.StartProgressTimer();
+         }
       }
    };
+}
+
+// This game shows a party member's copy of the leader's conversation.
+function IsMember()
+{
+   var i = 0;
+   while(i < players.length)
+   {
+      if(players[i].self)
+      {
+         return !players[i].leader;
+      }
+      i++;
+   }
+   return false;
 }
 
 function Active()
@@ -239,54 +264,6 @@ function Ball(aClip, aX, aY, aRadius)
    aClip.endFill();
 }
 
-// A soft band of light, moved across its mask from left to right.
-function MakeSheen(aParent, aDepth, aWidth, aHeight)
-{
-   var holder = aParent.createEmptyMovieClip("STR_Sheen" + aDepth,aDepth);
-   var band = holder.createEmptyMovieClip("band",1);
-   var w = Math.max(aHeight,18);
-   band.beginGradientFill("linear",[0xFFFFFF,0xFFF6D8,0xFFFFFF],[0,85,0],[0,128,255],{matrixType:"box",x:0,y:0,w:w,h:aHeight,r:0});
-   band.moveTo(0,0);
-   band.lineTo(w,0);
-   band.lineTo(w,aHeight);
-   band.lineTo(0,aHeight);
-   band.lineTo(0,0);
-   band.endFill();
-   band.blendMode = "add";
-   var mask = holder.createEmptyMovieClip("mask",2);
-   mask.beginFill(0,100);
-   mask.moveTo(0,0);
-   mask.lineTo(aWidth,0);
-   mask.lineTo(aWidth,aHeight);
-   mask.lineTo(0,aHeight);
-   mask.lineTo(0,0);
-   mask.endFill();
-   band.setMask(mask);
-   holder.bandWidth = w;
-   holder.width = aWidth;
-   holder.start = getTimer();
-   holder.duration = 550;
-   band._x = - w;
-   return holder;
-}
-
-// True while it's still moving.
-function StepSheen(aSheen)
-{
-   if(aSheen == undefined)
-   {
-      return false;
-   }
-   var t = (getTimer() - aSheen.start) / aSheen.duration;
-   if(t >= 1)
-   {
-      aSheen.removeMovieClip();
-      return false;
-   }
-   aSheen.band._x = - aSheen.bandWidth + t * (aSheen.width + aSheen.bandWidth);
-   return true;
-}
-
 function MakeTag(aIndex)
 {
    var tag = self.createEmptyMovieClip("STR_Tag" + aIndex,100 + aIndex);
@@ -304,7 +281,6 @@ function MakeTag(aIndex)
    tag.color = WHITE;
    tag.tf.textColor = WHITE;
    tag.crownColor.setRGB(WHITE);
-   tag.shownVote = -1;
    tag._alpha = 0;
    tag.fade = 0;
    return tag;
@@ -387,27 +363,6 @@ function DrawEntries()
       }
       i++;
    }
-}
-
-function StartPickSheen(aTopicIndex)
-{
-   var e = EntryFor(aTopicIndex);
-   if(e == undefined)
-   {
-      return undefined;
-   }
-   var tf = e.textField;
-   var pt = {x:TextLeft(tf),y:tf._y};
-   e.localToGlobal(pt);
-   self.globalToLocal(pt);
-   if(pickSheen != undefined)
-   {
-      pickSheen.removeMovieClip();
-   }
-   pickSheen = MakeSheen(self,90,tf.textWidth + 4,tf.textHeight + 4);
-   pickSheen._x = pt.x;
-   pickSheen._y = pt.y;
-   pickSheen.duration = 600;
 }
 
 // The button that skips a line (a click on PC, the confirm button on a gamepad, see DialogueMenu.onItemSelect).
@@ -536,7 +491,7 @@ function PlaceIcon(aIcon, aX, aY)
 }
 
 // While a line plays with two players or more: "Skip", the button's icon and how many asked ("1/3"), the icon on the
-// subtitle's centre line. Only the count changes colour (gold once someone asked), so it's what the eye catches. Run
+// subtitle's centre line. The button turns gold once this player asked; the label and count keep their colour. Run
 // every frame, as a line starting or ending isn't a state update; it only redraws on a change.
 function UpdateSkips()
 {
@@ -544,7 +499,7 @@ function UpdateSkips()
    var lineUp = (menu.eMenuState == SHOW_GREETING || menu.eMenuState == TOPIC_CLICKED) && sub != undefined && sub.text.length > 1;
    var count = lineUp && players.length > 1 ? skips.length + "/" + players.length : "";
    // The line sits under the subtitle, so a new subtitle of another height moves it too.
-   var key = count + "|" + menu.ExitButton.CurrentPlatform + "|" + sub._x + "|" + sub._y + "|" + sub._width + "|" + sub.textHeight;
+   var key = count + "|" + skippedSelf + "|" + menu.ExitButton.CurrentPlatform + "|" + sub._x + "|" + sub._y + "|" + sub._width + "|" + sub.textHeight;
    if(self.skipLabel == undefined)
    {
       MakeText(self,"skipLabel",80,10);
@@ -576,8 +531,18 @@ function UpdateSkips()
    self.skipLabel._alpha = 70;
    self.skipCount.setNewTextFormat(NameFormat(size));
    self.skipCount.text = count;
-   self.skipCount.textColor = skips.length > 0 ? GOLD : WHITE;
-   self.skipCount._alpha = skips.length > 0 ? 100 : 70;
+   self.skipCount.textColor = WHITE;
+   self.skipCount._alpha = 70;
+   // Tinted towards gold rather than painted over, so the button's art still shows.
+   var tint = new Color(icon);
+   if(skippedSelf)
+   {
+      tint.setTransform({ra:100 * ((GOLD >> 16) & 0xFF) / 255,ga:100 * ((GOLD >> 8) & 0xFF) / 255,ba:100 * (GOLD & 0xFF) / 255,aa:100,rb:0,gb:0,bb:0,ab:0});
+   }
+   else
+   {
+      tint.setTransform({ra:100,ga:100,ba:100,aa:100,rb:0,gb:0,bb:0,ab:0});
+   }
 
    var gap = Math.round(size * 0.45);
    var centre = sub._x + sub._width / 2;
@@ -619,16 +584,7 @@ function DrawTags(aDelta)
       var e = listUp && topic >= 0 ? EntryFor(topic) : undefined;
       tag.crownWidth = p.leader ? tag.crownSize + tag.crownGap : 0;
 
-      // Gold when confirmed (with a sweep of light over the crown and name as it turns), grey when idle, white otherwise.
-      if(confirmed && tag.shownVote != p.vote)
-      {
-         if(tag.sheen != undefined)
-         {
-            tag.sheen.removeMovieClip();
-         }
-         tag.sheen = MakeSheen(tag,3,tag.crownWidth + tag.tf._width,tag.tf._height);
-      }
-      tag.shownVote = confirmed ? p.vote : -1;
+      // Gold when confirmed, grey when idle, white otherwise.
       var target = confirmed ? GOLD : (idle ? GREY : WHITE);
       if(tag.color != target)
       {
@@ -642,10 +598,6 @@ function DrawTags(aDelta)
          tag.crownColor.setRGB(tag.color);
       }
       tag.crown._visible = p.leader;
-      if(!StepSheen(tag.sheen))
-      {
-         tag.sheen = undefined;
-      }
 
       // On a pick, the names on the other options fade out.
       var wantAlpha = e == undefined ? 0 : (picked >= 0 && topic != picked ? 0 : 100);
@@ -922,10 +874,6 @@ this.onEnterFrame = function()
    self.DrawEntries();
    self.DrawTags(delta);
    self.UpdateSkips();
-   if(!self.StepSheen(self.pickSheen))
-   {
-      self.pickSheen = undefined;
-   }
 };
 
 Report(0,"STR_Log:loaded; option text size " + OptionSize() + ", names in " + NAME_FONT);
