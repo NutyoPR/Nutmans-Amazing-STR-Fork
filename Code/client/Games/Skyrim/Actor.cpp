@@ -21,6 +21,7 @@
 
 #include <Events/HealthChangeEvent.h>
 #include <Events/InventoryChangeEvent.h>
+#include <Events/OutfitChangeEvent.h>
 #include <Events/DropItemEvent.h>
 #include <Events/ReferencePickUpEvent.h>
 #include <Events/MountEvent.h>
@@ -1819,6 +1820,19 @@ bool TP_MAKE_THISCALL(HookIsFleeing, Actor)
     return TiltedPhoques::ThisCall(RealIsFleeing, apThis);
 }
 
+// Papyrus Actor.SetOutfit. The old outfit's items leave through RemoveItem and the new ones are equipped, both synced,
+// but the new items are added inside InventoryChanges (InitInventoryIfRequired -> InitOutfitItems), past the add hooks.
+using TSetOutfit = void(void* apVm, uint32_t aStackId, Actor* apActor, TESForm* apOutfit, bool aSleepOutfit);
+static TSetOutfit* RealSetOutfit = nullptr;
+
+void HookSetOutfit(void* apVm, uint32_t aStackId, Actor* apActor, TESForm* apOutfit, bool aSleepOutfit)
+{
+    RealSetOutfit(apVm, aStackId, apActor, apOutfit, aSleepOutfit);
+
+    if (apActor && apOutfit)
+        World::Get().GetRunner().Trigger(OutfitChangeEvent(apActor->formID));
+}
+
 static TiltedPhoques::Initializer s_actorHooks(
     []()
     {
@@ -1854,6 +1868,7 @@ static TiltedPhoques::Initializer s_actorHooks(
         POINTER_SKYRIMSE(TSpeakSoundFunction, s_speakSoundFunction, 37542);
         POINTER_SKYRIMSE(TAddDeathItems, addDeathItems, 37198);
         POINTER_SKYRIMSE(TIsFleeing, isFleeing, 37577);
+        POINTER_SKYRIMSE(TSetOutfit, s_setOutfit, 54755);
         POINTER_SKYRIMSE(TProcessTracking, s_processTracking, 38009);
 
         RealActorProcess = s_actorProcess.Get();
@@ -1891,6 +1906,7 @@ static TiltedPhoques::Initializer s_actorHooks(
         RealSpeakSoundFunction = s_speakSoundFunction.Get();
         RealAddDeathItems = addDeathItems.Get();
         RealIsFleeing = isFleeing.Get();
+        RealSetOutfit = s_setOutfit.Get();
         RealProcessTracking = s_processTracking.Get();
 
         TP_HOOK(&RealActorProcess, HookActorProcess);
@@ -1925,4 +1941,5 @@ static TiltedPhoques::Initializer s_actorHooks(
         TP_HOOK(&RealSpeakSoundFunction, HookSpeakSoundFunction);
         TP_HOOK(&RealAddDeathItems, HookAddDeathItems);
         TP_HOOK(&RealIsFleeing, HookIsFleeing);
+        TP_HOOK(&RealSetOutfit, HookSetOutfit);
     });
