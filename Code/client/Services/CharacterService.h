@@ -148,6 +148,12 @@ private:
 
     float m_cachedExperience = 0.f;
 
+    // The last voice line this game sent, see OnDialogueEvent.
+    static constexpr std::chrono::milliseconds kVoiceRepeatWindow{250};
+    uint32_t m_lastVoiceActorId{0};
+    String m_lastVoiceFile{};
+    std::chrono::steady_clock::time_point m_lastVoiceTime{};
+
     // TODO: revamp this, read the local anim var like vampire lord?
     struct WeaponDrawData
     {
