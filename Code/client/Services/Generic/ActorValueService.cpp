@@ -367,12 +367,16 @@ void ActorValueService::OnHealthChangeBroadcast(const NotifyHealthChangeBroadcas
         const auto entity = Utils::FindEntityByServerId(acMessage.Id);
         if (entity && m_world.all_of<RemoteComponent>(*entity))
         {
-            m_world.get<RemoteComponent>(*entity).IsDead = true;
+            // An essential NPC only goes down, see RemoteDeathSystem::PutDown.
+            const bool cIsEssential = pActor->IsEssential();
+            if (!cIsEssential)
+                m_world.get<RemoteComponent>(*entity).IsDead = true;
             // A body that isn't loaded yet dies once it is, see RunRemoteUpdates. Zero health now would leave it
             // dead without its physical death, on its feet.
             if (auto* pWaiting = m_world.try_get<WaitingFor3D>(*entity))
             {
-                pWaiting->SpawnRequest.IsDead = true;
+                if (!cIsEssential)
+                    pWaiting->SpawnRequest.IsDead = true;
                 pActor->ForceActorValue(ActorValueOwner::ForceMode::DAMAGE, ActorValueInfo::kHealth, 1.f);
                 return;
             }
@@ -389,7 +393,7 @@ void ActorValueService::OnHealthChangeBroadcast(const NotifyHealthChangeBroadcas
     {
         ActorExtension* pExtension = pActor->GetExtension();
         // Players should never be killed
-        if (!pExtension->IsPlayer())
+        if (!pExtension->IsPlayer() && !RemoteDeathSystem::PutDown(pActor))
             pActor->Kill();
     }
 
@@ -420,6 +424,15 @@ void ActorValueService::OnActorValueChanges(const NotifyActorValueChanges& acMes
         {
             // An NPC whose owner has it at zero health is dead there. Left alive at zero health, the copy kneels
             // instead of falling, so it dies here too, the same as from a killing blow in OnHealthChangeBroadcast().
+            // An essential one is only down there.
+            if (!pActor->GetExtension()->IsPlayer() && value <= 0.f && pActor->IsEssential())
+            {
+                pActor->ForceActorValue(ActorValueOwner::ForceMode::DAMAGE, key, value);
+                if (!m_world.any_of<WaitingFor3D>(*entity))
+                    RemoteDeathSystem::PutDown(pActor);
+                continue;
+            }
+
             if (!pActor->GetExtension()->IsPlayer() && value <= 0.f)
             {
                 if (auto* pRemote = m_world.try_get<RemoteComponent>(*entity))

@@ -19,6 +19,17 @@ the animation graph. Queued actions are discarded without
 resetting the differential decoder. Already-dead actors are not resurrected to repair
 their pose; this patch prevents premature death and subsequent living animation replay.
 
+## Essential NPCs
+
+Zero health isn't death for an essential NPC: it goes down and may get back up, for example as a boss's second phase.
+Its copy goes down too (`PutDown`), but `RemoteComponent::IsDead` stays false, so it keeps replaying its owner's
+animations. Only the owner's death state kills it (`Kill`), which first ends the copy's essential flag: scripts end it on
+the owner's client only.
+
+Checked in 1.7.104: KillImpl (37896, 0x1406A9E50) calls 0x140674030, which reads bit 18 (essential) and bit 19
+(protected) of the flags at actor+0x204. When the actor may not die, KillImpl puts it in life state 7 (essential down)
+instead of killing it.
+
 ## Binary evidence
 
 Read-only Ghidra MCP, Skyrim SE 1.6.1170 unpacked database, image base 0x140000000.
