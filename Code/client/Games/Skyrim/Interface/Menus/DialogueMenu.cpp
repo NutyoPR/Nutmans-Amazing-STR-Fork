@@ -35,7 +35,8 @@
 //
 // ShowDialogueList's hideExitButton is MenuTopicManager +0x30 != 0 (1405efe90 -> 14098e4e0): the line that was just
 // said has its own answers (1405f04b0 lists that info's linked topics). It only hides the button: Tab still closes the
-// menu, and the game's CloseMenu (51511, 14092ac70) doesn't check either.
+// menu, and the game's CloseMenu (51511, 14092ac70) doesn't check either. Some of those lines are meant to be left: they
+// have a Walk Away topic, see MenuTopicManager::CanWalkAway.
 namespace
 {
 // The args FxDelegate::Invoke gets. Slot 1 of the vtable hands out the values and their count; slot 0 of the values is

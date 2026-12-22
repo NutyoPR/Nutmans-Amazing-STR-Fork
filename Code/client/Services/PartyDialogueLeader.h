@@ -123,7 +123,8 @@ private:
     bool m_leaderHoldsSkip{false};
     // A topic of this turn was played; the turn stays closed until the next list of topics.
     bool m_turnClosed{false};
-    // The game hid the exit button with the last list of topics: its line wants one of these answers.
+    // The game hid the exit button with the last list of topics and has no reaction to leaving it (Walk Away): the line
+    // wants one of these answers.
     bool m_mustAnswer{false};
     // The held click needs the menu to accept another one (the leader may change their pick).
     bool m_allowClick{false};

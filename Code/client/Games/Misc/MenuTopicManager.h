@@ -12,6 +12,10 @@ struct MenuTopicManager
         return menuOpen && acHandle && speaker.handle.iBits == acHandle.handle.iBits;
     }
 
+    // Whether the line that was just said has a reaction to the player leaving its answers (the Creation Kit's Walk Away
+    // topic), which the game then plays. False as well when the line has no answers of its own.
+    bool CanWalkAway() const noexcept;
+
     // One topic of the dialogue menu. The menu's topicIndex counts these from the first one (the second if
     // skipFirstOption), hidden ones included. Layout confirmed in 1.7.104 (the option iterator 1405ee620/1405ee6a0 and
     // the menu's populate).
@@ -30,7 +34,9 @@ struct MenuTopicManager
     uint8_t pad0[0x20];
     GameList<DialogueOption>* pOptions;
 
-    uint8_t pad28[0x68 - 0x28];
+    uint8_t pad28[0x30 - 0x28];
+    struct TESTopicInfo* lineWithAnswers; // 0x30, the last line if it has answers of its own (linked topics)
+    uint8_t pad38[0x68 - 0x38];
     BSPointerHandle<TESObjectREFR> speaker;
     uint8_t pad6C[0xB1 - 0x6C];
     bool menuOpen;
@@ -44,5 +50,6 @@ static_assert(offsetof(MenuTopicManager::DialogueOption, hidden) == 0x4A);
 static_assert(offsetof(MenuTopicManager, skipFirstOption) == 0xB7);
 
 static_assert(offsetof(MenuTopicManager, pOptions) == 0x20);
+static_assert(offsetof(MenuTopicManager, lineWithAnswers) == 0x30);
 static_assert(offsetof(MenuTopicManager, speaker) == 0x68);
 static_assert(offsetof(MenuTopicManager, menuOpen) == 0xB1);

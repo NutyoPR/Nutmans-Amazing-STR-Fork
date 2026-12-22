@@ -180,7 +180,9 @@ void PartyDialogueLeader::OnMovieCall(const char* apMethod, const GFxValue* apAr
     }
     else if (std::strcmp(apMethod, GameDialogueMenu::kShowDialogueList) == 0)
     {
-        m_mustAnswer = aCount >= 2 && ReadBool(apArgs[1]);
+        // The exit button hidden, and nothing prepared for leaving anyway.
+        const MenuTopicManager* pTopics = MenuTopicManager::Get();
+        m_mustAnswer = aCount >= 2 && ReadBool(apArgs[1]) && pTopics && pTopics->lineWithAnswers && !pTopics->CanWalkAway();
         // Shown again, or filled again while the pick shows: the turn is over and stays so.
         if (snapshot.ListShown || m_pendingAction.Type == LeaderAction::kPlayTopic)
             return;
