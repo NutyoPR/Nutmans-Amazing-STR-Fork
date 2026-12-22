@@ -3,6 +3,7 @@
 #include <Services/DiscoveryService.h>
 #include <Games/TES.h>
 
+#include <Games/Misc/MenuTopicManager.h>
 #include <Games/References.h>
 
 #include <Forms/TESObjectCELL.h>
@@ -299,6 +300,7 @@ BSTEventResult DiscoveryService::OnEvent(const TESLoadGameEvent*, const EventDis
     spdlog::info("Finished loading, triggering visit cell");
 
     m_world.GetCharacterService().ClearAbsorbedDragonCleanups();
+    MenuTopicManager::ClearAfterLoad();
 
 #if (IS_MASTER)
     if (!IsDefaultModlist(ModManager::Get()->mods))
