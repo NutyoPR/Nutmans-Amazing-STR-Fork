@@ -190,47 +190,6 @@ TEST_CASE("Encoding factory", "[encoding.factory]")
     }
 
     {
-        DialogueStateRequest request;
-        request.InConversation = true;
-        request.SpeakerId = 0x1234;
-
-        Buffer::Writer writer(&buff);
-        request.Serialize(writer);
-
-        Buffer::Reader reader(&buff);
-
-        const ClientMessageFactory factory;
-        auto pMessage = factory.Extract(reader);
-
-        REQUIRE(pMessage);
-        REQUIRE(pMessage->GetOpcode() == request.GetOpcode());
-
-        auto pRequest = CastUnique<DialogueStateRequest>(std::move(pMessage));
-        REQUIRE(*pRequest == request);
-    }
-
-    {
-        NotifyDialogueState notify;
-        notify.PlayerId = 2;
-        notify.InConversation = true;
-        notify.SpeakerId = 0x1234;
-
-        Buffer::Writer writer(&buff);
-        notify.Serialize(writer);
-
-        Buffer::Reader reader(&buff);
-
-        const ServerMessageFactory factory;
-        auto pMessage = factory.Extract(reader);
-
-        REQUIRE(pMessage);
-        REQUIRE(pMessage->GetOpcode() == notify.GetOpcode());
-
-        auto pNotify = CastUnique<NotifyDialogueState>(std::move(pMessage));
-        REQUIRE(*pNotify == notify);
-    }
-
-    {
         // Every field set, including a selected index of -1, which is sent shifted by one.
         DialogueSnapshot snapshot;
         snapshot.InConversation = true;
@@ -244,7 +203,6 @@ TEST_CASE("Encoding factory", "[encoding.factory]")
         snapshot.Topics.push_back({"What do you sell?", 4, false, {}, {}});
         snapshot.SelectedIndex = -1;
         snapshot.ListShown = true;
-        snapshot.HideExit = true;
         snapshot.Participants = {1, 2, 3};
         snapshot.TopicVoters = {1, 3};
         snapshot.SkipVoters = {2};

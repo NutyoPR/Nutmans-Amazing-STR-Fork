@@ -41,13 +41,16 @@ struct DialogueSnapshot
     {
         return InConversation == acRhs.InConversation && SpeakerId == acRhs.SpeakerId && SpeakerName == acRhs.SpeakerName && LineSeq == acRhs.LineSeq && Line == acRhs.Line &&
                VoiceReady == acRhs.VoiceReady && TurnSeq == acRhs.TurnSeq && Topics == acRhs.Topics && SelectedIndex == acRhs.SelectedIndex && ListShown == acRhs.ListShown &&
-               HideExit == acRhs.HideExit && Participants == acRhs.Participants && TopicVoters == acRhs.TopicVoters && SkipVoters == acRhs.SkipVoters && PickSeq == acRhs.PickSeq &&
+               Participants == acRhs.Participants && TopicVoters == acRhs.TopicVoters && SkipVoters == acRhs.SkipVoters && PickSeq == acRhs.PickSeq &&
                PickedIndex == acRhs.PickedIndex && PickShown == acRhs.PickShown && IdlePlayers == acRhs.IdlePlayers;
     }
     bool operator!=(const DialogueSnapshot& acRhs) const noexcept { return !operator==(acRhs); }
 
     void Serialize(TiltedPhoques::Buffer::Writer& aWriter) const noexcept;
     void Deserialize(TiltedPhoques::Buffer::Reader& aReader) noexcept;
+
+    // Whether a line is playing. Its text is missing when the leader has dialogue subtitles off.
+    [[nodiscard]] bool IsLineUp() const noexcept { return !Line.empty() || (VoiceReady && !ListShown); }
 
     bool InConversation{};
     // Server id of the NPC, only meaningful when InConversation is set.
@@ -66,7 +69,6 @@ struct DialogueSnapshot
     int32_t SelectedIndex{-1};
     // ShowDialogueList came for this turn.
     bool ListShown{};
-    bool HideExit{};
     // Players taking part (server player ids), the leader included.
     Vector<uint32_t> Participants{};
     // Players who voted for an option this turn.

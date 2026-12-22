@@ -63,29 +63,6 @@ bool HasAllGlyphs(ImFont* apFont, const String& acText) noexcept
     return true;
 }
 
-// The party widget's leader crown (skyrim_ui assets/images/group/crown.svg, a 26x26 box), drawn as
-// convex pieces since ImGui 1.89 can't fill concave paths. Points are clockwise, as ImGui's AA fill expects.
-void DrawPartyCrown(ImDrawList* apDrawList, ImVec2 aOrigin, float aSize, ImU32 aColor) noexcept
-{
-    const float s = aSize / 26.f;
-    auto at = [&](float aX, float aY) { return ImVec2(aOrigin.x + aX * s, aOrigin.y + aY * s); };
-
-    const ImVec2 centerSpike[] = {at(12.09f, 5.78f), at(13.91f, 5.78f), at(18.f, 14.f), at(8.f, 14.f)};
-    const ImVec2 leftSpike[] = {at(2.41f, 10.97f), at(3.53f, 10.28f), at(8.f, 14.f), at(4.09f, 19.f)};
-    const ImVec2 rightSpike[] = {at(21.91f, 19.f), at(18.f, 14.f), at(22.47f, 10.28f), at(23.59f, 10.97f)};
-    const ImVec2 band[] = {at(8.f, 14.f), at(18.f, 14.f), at(21.91f, 19.f), at(4.09f, 19.f)};
-    apDrawList->AddConvexPolyFilled(centerSpike, 4, aColor);
-    apDrawList->AddConvexPolyFilled(leftSpike, 4, aColor);
-    apDrawList->AddConvexPolyFilled(rightSpike, 4, aColor);
-    apDrawList->AddConvexPolyFilled(band, 4, aColor);
-
-    apDrawList->AddCircleFilled(at(13.f, 4.f), 2.f * s, aColor, 12);
-    apDrawList->AddCircleFilled(at(2.f, 9.f), 2.f * s, aColor, 12);
-    apDrawList->AddCircleFilled(at(24.f, 9.f), 2.f * s, aColor, 12);
-
-    apDrawList->AddRectFilled(at(4.f, 21.f), at(22.f, 24.f), aColor, 1.5f * s);
-}
-
 // Name colours of the F2 chat (chat.component.scss), so a floating line reads like its chat entry.
 ImVec4 ChatNameColor(ChatMessageType aType) noexcept
 {
@@ -129,6 +106,29 @@ NameTagService::NameTagService(World& aWorld, entt::dispatcher& aDispatcher) noe
     m_drawConnection = imgui.OnDraw.connect<&NameTagService::OnDraw>(this);
     m_updateConnection = aDispatcher.sink<UpdateEvent>().connect<&NameTagService::OnUpdate>(this);
     m_chatConnection = aDispatcher.sink<NotifyChatMessageBroadcast>().connect<&NameTagService::OnChatMessage>(this);
+}
+
+// The party widget's leader crown (skyrim_ui assets/images/group/crown.svg, a 26x26 box), drawn as
+// convex pieces since ImGui 1.89 can't fill concave paths. Points are clockwise, as ImGui's AA fill expects.
+void NameTagService::DrawPartyCrown(ImDrawList* apDrawList, ImVec2 aOrigin, float aSize, ImU32 aColor) noexcept
+{
+    const float s = aSize / 26.f;
+    auto at = [&](float aX, float aY) { return ImVec2(aOrigin.x + aX * s, aOrigin.y + aY * s); };
+
+    const ImVec2 centerSpike[] = {at(12.09f, 5.78f), at(13.91f, 5.78f), at(18.f, 14.f), at(8.f, 14.f)};
+    const ImVec2 leftSpike[] = {at(2.41f, 10.97f), at(3.53f, 10.28f), at(8.f, 14.f), at(4.09f, 19.f)};
+    const ImVec2 rightSpike[] = {at(21.91f, 19.f), at(18.f, 14.f), at(22.47f, 10.28f), at(23.59f, 10.97f)};
+    const ImVec2 band[] = {at(8.f, 14.f), at(18.f, 14.f), at(21.91f, 19.f), at(4.09f, 19.f)};
+    apDrawList->AddConvexPolyFilled(centerSpike, 4, aColor);
+    apDrawList->AddConvexPolyFilled(leftSpike, 4, aColor);
+    apDrawList->AddConvexPolyFilled(rightSpike, 4, aColor);
+    apDrawList->AddConvexPolyFilled(band, 4, aColor);
+
+    apDrawList->AddCircleFilled(at(13.f, 4.f), 2.f * s, aColor, 12);
+    apDrawList->AddCircleFilled(at(2.f, 9.f), 2.f * s, aColor, 12);
+    apDrawList->AddCircleFilled(at(24.f, 9.f), 2.f * s, aColor, 12);
+
+    apDrawList->AddRectFilled(at(4.f, 21.f), at(22.f, 24.f), aColor, 1.5f * s);
 }
 
 void NameTagService::OnUpdate(const UpdateEvent&) noexcept

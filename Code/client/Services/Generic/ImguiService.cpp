@@ -42,7 +42,15 @@ void ImguiService::LoadNameTagFont()
     }
 
     auto& io = ImGui::GetIO();
-    m_pNameTagFont = io.Fonts->AddFontFromFileTTF(fontPath.string().c_str(), 40.f, nullptr, io.Fonts->GetGlyphRangesCyrillic());
+    // ImGui reads the ranges when it builds the atlas, so they have to outlive this. The party dialogue overlay ends
+    // shortened names with an ellipsis.
+    static ImVector<ImWchar> s_ranges;
+    ImFontGlyphRangesBuilder builder;
+    builder.AddRanges(io.Fonts->GetGlyphRangesCyrillic());
+    builder.AddChar(0x2026);
+    s_ranges.clear();
+    builder.BuildRanges(&s_ranges);
+    m_pNameTagFont = io.Fonts->AddFontFromFileTTF(fontPath.string().c_str(), 40.f, nullptr, s_ranges.Data);
     if (!m_pNameTagFont)
         spdlog::warn("Failed to load name tag font {}", fontPath.string());
 }

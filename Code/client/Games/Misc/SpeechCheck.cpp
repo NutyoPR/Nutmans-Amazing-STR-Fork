@@ -24,7 +24,7 @@ bool HookGetActorValueCondition(TESObjectREFR* apReference, uint32_t aActorValue
 
     // Only a value the game actually produced: on false the result wasn't written.
     if (cResult && aActorValue == ActorValueInfo::kSpeechcraft && apResult && apReference && apReference == PlayerCharacter::Get())
-        World::Get().GetPartyDialogueService().AdjustSpeechCheck(*apResult);
+        World::Get().GetPartyDialogueService().GetLeader().AdjustSpeechCheck(*apResult);
 
     return cResult;
 }

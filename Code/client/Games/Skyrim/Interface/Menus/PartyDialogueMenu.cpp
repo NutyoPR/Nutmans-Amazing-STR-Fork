@@ -131,7 +131,7 @@ struct ScaleformMessageData
 static_assert(offsetof(ScaleformMessageData, pEvent) == 0x10);
 
 // Cancel, which would close the menu, pressed (aDown) or released. The movie never gets it: the member steps out for a
-// few seconds instead, see PartyDialogueService::OnMirrorStepOut.
+// few seconds instead, see PartyDialogueMember::OnStepOut.
 bool IsCloseKey(const UIMessage& acMessage, bool& aDown) noexcept
 {
     if (acMessage.eType != UIMessage::kScaleformEvent || !acMessage.data)
@@ -145,30 +145,27 @@ bool IsCloseKey(const UIMessage& acMessage, bool& aDown) noexcept
     return pEvent[1] == kGfxKeyTab;
 }
 
-PartyDialogueService& GetService() noexcept
+PartyDialogueMember& GetMember() noexcept
 {
-    return World::Get().GetPartyDialogueService();
+    return World::Get().GetPartyDialogueService().GetMember();
 }
 
 void OnTopicClicked(const FxDelegateArgs* apArgs)
 {
-    if (const auto cReport = GameDialogueMenu::ReadOverlayReport(apArgs))
-        return GetService().OnOverlayReport(*cReport, true);
-
     if (!apArgs || apArgs->numArgs != 1 || !apArgs->pArgs || apArgs->pArgs[0].GetType() != GFxValue::kNumber)
         return;
 
-    GetService().OnMirrorTopicClicked(static_cast<uint32_t>(apArgs->pArgs[0].value.number));
+    GetMember().OnTopicClicked(static_cast<uint32_t>(apArgs->pArgs[0].value.number));
 }
 
 void OnSkipText(const FxDelegateArgs*)
 {
-    GetService().OnMirrorSkip();
+    GetMember().OnSkip();
 }
 
 void OnCloseMenu(const FxDelegateArgs*)
 {
-    GetService().OnMirrorClosed();
+    GetMember().OnMenuClosed();
 }
 
 void OnFadeDone(const FxDelegateArgs*)
@@ -191,7 +188,7 @@ PartyDialogueMenu::~PartyDialogueMenu()
         s_instance = nullptr;
 
     // Releases the movie and the FxDelegate. Nothing else here: the UI can release menus at exit, after STR's World
-    // is gone, so PartyDialogueService watches Get() instead of being told.
+    // is gone, so PartyDialogueMember watches Get() instead of being told.
     using TDestructor = void*(IMenu*, uint64_t);
     GetBase<TDestructor>(0)(this, 0);
 }
@@ -321,7 +318,7 @@ UI_MESSAGE_RESULTS PartyDialogueMenu::ProcessMessage(UIMessage& aMessage)
     if (IsCloseKey(aMessage, down))
     {
         if (down)
-            GetService().OnMirrorStepOut();
+            GetMember().OnStepOut();
         return UI_MESSAGE_RESULTS::kHandled;
     }
 

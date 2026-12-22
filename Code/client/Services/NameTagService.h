@@ -61,6 +61,9 @@ struct NameTagService
 
     void SetSettings(Settings aSettings) noexcept;
 
+    // The party leader's crown, aSize wide and high, as the party widget shows it.
+    static void DrawPartyCrown(ImDrawList* apDrawList, ImVec2 aOrigin, float aSize, ImU32 aColor) noexcept;
+
     // Tunables (kept few on purpose). Pixel values are at 1080p and scale with the screen height.
     static constexpr float kNearBypassDistance = 600.f;
     // The tag anchors to the neck bone, which stays on the body when dismemberment mods remove the head.
