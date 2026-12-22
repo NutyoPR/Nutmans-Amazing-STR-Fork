@@ -68,7 +68,9 @@ target(name)
     add_syslinks(
         "version",
         "dbghelp",
-        "kernel32")
+        "kernel32",
+        "ole32",
+        "windowscodecs")
 end
 
 build_client("SkyrimTogetherClient")

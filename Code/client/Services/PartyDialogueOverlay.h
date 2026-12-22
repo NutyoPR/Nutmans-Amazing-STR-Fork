@@ -2,8 +2,11 @@
 
 #include <Interface/Menus/DialogueMovie.h>
 
+#include <d3d11.h>
 #include <imgui.h>
+#include <wrl/client.h>
 
+#include <array>
 #include <chrono>
 #include <mutex>
 
@@ -131,6 +134,8 @@ private:
             kMouse,
             kXbox,
             kPlayStation,
+
+            kCount
         };
 
         bool Shown{};
@@ -186,7 +191,11 @@ private:
 
     void OnDraw() noexcept;
     void DrawRow(const Pen& acPen, const Frame& acFrame, const Row& acRow) noexcept;
-    static void DrawSkipLine(const Pen& acPen, const Frame& acFrame) noexcept;
+    void DrawSkipLine(const Pen& acPen, const Frame& acFrame) noexcept;
+    // Our own button, in the style of the game's button art.
+    static void DrawButton(const Pen& acPen, const ImVec2& acCentre, float aSize, SkipLine::Button aButton, const Colour& acTint, float aAlpha) noexcept;
+    // The button from the ImGui Icons mod, or the HUD mod that restyles it. Null if the player has neither.
+    [[nodiscard]] ImTextureID GetButtonIcon(SkipLine::Button aButton) noexcept;
 
     World& m_world;
     Listener& m_listener;
@@ -218,6 +227,8 @@ private:
     Frame m_frame{};
     // OnDraw only.
     Vector<PlacedName> m_placedNames{};
+    // Empty until looked for, null if there's no file.
+    std::array<std::optional<Microsoft::WRL::ComPtr<ID3D11ShaderResourceView>>, static_cast<size_t>(SkipLine::Button::kCount)> m_buttonIcons{};
 
     entt::scoped_connection m_drawConnection;
 };
