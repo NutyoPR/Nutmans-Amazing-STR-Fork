@@ -15,8 +15,12 @@ struct ActorState : IMovementState
 
     bool IsBleedingOut() const noexcept { return (flags1 & 0x1E00000) == 0x1000000 || (flags1 & 0x1E00000) == 0xE00000; }
 
-    // Life state 7: an essential or protected actor at zero health.
-    bool IsEssentialDown() const noexcept { return (flags1 & 0x1E00000) == 0xE00000; }
+    static constexpr uint32_t kLifeStateMask = 0x1E00000;
+    static constexpr uint32_t kEssentialDown = 7;
+
+    // An essential or protected actor at zero health.
+    static bool IsEssentialDown(const uint32_t aFlags1) noexcept { return (aFlags1 & kLifeStateMask) == kEssentialDown << 21; }
+    bool IsEssentialDown() const noexcept { return IsEssentialDown(flags1); }
 
     bool SetWeaponDrawn(bool aDraw) noexcept;
 };

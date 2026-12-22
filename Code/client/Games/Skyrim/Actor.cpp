@@ -1291,7 +1291,12 @@ bool TP_MAKE_THISCALL(HookDamageActor, Actor, float aDamage, Actor* apHitter, bo
     {
         const uint64_t cHitId = DamageDiagnostics::OnLocalHit(apThis, apHitter, aDamage, realDamage, acpPath);
         World::Get().GetRunner().Trigger(HealthChangeEvent(apThis->formID, -realDamage));
-        const bool cResult = TiltedPhoques::ThisCall(RealDamageActor, apThis, aDamage, apHitter, aKillMove);
+        // Only its owner decides whether an essential or protected NPC goes down or dies, from the health change sent above.
+        // Any other NPC's copy takes the killing blow, or it would kneel instead of falling into its ragdoll.
+        float damage = aDamage;
+        if (wouldKill && !aKillMove && realDamage > 0.f && pExHittee->IsRemote() && !pExHittee->IsPlayer() && apThis->GoesDown())
+            damage *= std::max(currentHealth - 1.f, 0.f) / realDamage;
+        const bool cResult = TiltedPhoques::ThisCall(RealDamageActor, apThis, damage, apHitter, aKillMove);
         DamageDiagnostics::OnDamageApplied(cHitId, apThis, currentHealth);
         return cResult;
     };

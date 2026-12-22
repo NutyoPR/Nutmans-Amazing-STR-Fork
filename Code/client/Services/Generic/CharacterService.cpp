@@ -2898,6 +2898,8 @@ void CharacterService::RunRemoteUpdates() noexcept
             m_weaponDrawUpdates.erase(pActor->formID);
 
         RemoteDeathSystem::Apply(pActor, waitingFor3D.SpawnRequest.IsDead);
+        if (!waitingFor3D.SpawnRequest.IsDead && !pActor->GetExtension()->IsPlayer())
+            RemoteDeathSystem::UpdateDown(pActor, pActor->GetActorValue(ActorValueInfo::kHealth));
 
         if (pActor->IsVampireLord())
             pActor->FixVampireLordModel();

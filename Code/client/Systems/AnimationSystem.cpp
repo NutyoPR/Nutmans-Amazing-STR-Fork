@@ -47,7 +47,11 @@ void AnimationSystem::Update(World& aWorld, Actor* apActor, RemoteAnimationCompo
         const auto pAction = Cast<BGSAction>(TESForm::GetById(actionId));
         const auto pTarget = Cast<TESObjectREFR>(TESForm::GetById(targetId));
 
-        apActor->actorState.flags1 = first.State1;
+        // An NPC goes down and gets up with its owner's health (RemoteDeathSystem), which runs the engine's code and its
+        // scripts' OnEnterBleedout. Written here, the state would skip both, and an older action would get it up again.
+        const uint32_t cOwnState = apActor->actorState.flags1;
+        const bool cKeepLifeState = !apActor->GetExtension()->IsPlayer() && (ActorState::IsEssentialDown(cOwnState) || ActorState::IsEssentialDown(first.State1));
+        apActor->actorState.flags1 = cKeepLifeState ? (first.State1 & ~ActorState::kLifeStateMask) | (cOwnState & ActorState::kLifeStateMask) : first.State1;
         apActor->actorState.flags2 = first.State2;
 
         apActor->LoadAnimationVariables(first.Variables);
