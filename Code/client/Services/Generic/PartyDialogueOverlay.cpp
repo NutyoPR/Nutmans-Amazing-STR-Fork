@@ -33,6 +33,7 @@ constexpr const char* kCopyTextY = DIALOGUE_MENU ".TopicListHolder.TextCopy_mc.t
 constexpr const char* kList = DIALOGUE_MENU ".TopicListHolder.List_mc";
 constexpr const char* kListY = DIALOGUE_MENU ".TopicListHolder.List_mc._y";
 constexpr const char* kListSelected = DIALOGUE_MENU ".TopicListHolder.List_mc.iSelectedIndex";
+constexpr const char* kSelectedTopic = DIALOGUE_MENU ".TopicListHolder.List_mc.selectedEntry.topicIndex";
 constexpr const char* kListMaxShown = DIALOGUE_MENU ".TopicListHolder.List_mc.iMaxItemsShown";
 constexpr const char* kListUpdate = DIALOGUE_MENU ".TopicListHolder.List_mc.UpdateList";
 constexpr const char* kListSelectTopic = DIALOGUE_MENU ".TopicListHolder.List_mc.SetSelectedTopic";
@@ -216,6 +217,7 @@ PartyDialogueOverlay::State PartyDialogueOverlay::MakeState(World& aWorld, const
     for (const uint32_t cId : acSnapshot.Participants)
     {
         Player player{};
+        player.Id = cId;
         player.Name = PartyDialogue::GetPlayerName(aWorld, cId, aLocalId);
         for (const auto& cTopic : acSnapshot.Topics)
         {
@@ -245,6 +247,7 @@ void PartyDialogueOverlay::Reset() noexcept
     m_state = {};
     m_pMovieView = nullptr;
     m_prepared = false;
+    m_warnedAboutClicks = false;
     m_optionSize = 0.f;
     m_optionAlign.clear();
     m_shownPick = -1;
@@ -265,6 +268,9 @@ void PartyDialogueOverlay::Update(void* apMovieView, const double aDelta) noexce
     if (apMovieView != m_pMovieView)
     {
         State state = std::move(m_state);
+        // Idling starts over with the menu.
+        if (m_idle)
+            m_listener.OnIdle(false);
         Reset();
         SetState(std::move(state));
         m_pMovieView = apMovieView;
@@ -299,7 +305,7 @@ void PartyDialogueOverlay::Update(void* apMovieView, const double aDelta) noexce
         cMovie.GetFloat(Path(kMenu, "_yscale"), 100.f) / 100.f};
     const bool cListUp = cListShown || m_state.Picked >= 0;
     UpdateTags(frame, cListUp, aDelta);
-    if (cListUp)
+    if (std::any_of(m_tags.begin(), m_tags.end(), [](const Tag& acTag) { return acTag.Topic >= 0; }))
         ReadRows(frame, cMovie, cMenu);
 
     // Names whose option isn't on screen fade out, and so do the names on the other options once one is picked.
@@ -327,13 +333,19 @@ void PartyDialogueOverlay::PrepareMovie(const DialogueMovie& acMovie) noexcept
     if (m_prepared)
         return;
 
-    m_prepared = true;
     // Leaked on purpose, see GFxFunctionHandler.
     static ClickHandler* s_pHandler = new ClickHandler();
-    if (acMovie.ReplaceFunction(kSelectionClick, kOriginalSelectionClick, s_pHandler, this))
+    // Tried again until the menu has the function.
+    m_prepared = acMovie.ReplaceFunction(kSelectionClick, kOriginalSelectionClick, s_pHandler, this);
+    if (m_prepared)
+    {
         spdlog::info("[PartyDialogue] Party overlay is up, option text size {}, aligned {}", m_optionSize, m_optionAlign);
-    else
-        spdlog::warn("[PartyDialogue] Couldn't take over the dialogue menu's clicks: the list closes when a player votes");
+    }
+    else if (!m_warnedAboutClicks)
+    {
+        m_warnedAboutClicks = true;
+        spdlog::warn("[PartyDialogue] Couldn't take over the dialogue menu's clicks yet: until then the list closes when a player votes");
+    }
 }
 
 void PartyDialogueOverlay::ReadOptionFormat(const DialogueMovie& acMovie) noexcept
@@ -347,11 +359,12 @@ void PartyDialogueOverlay::ReadOptionFormat(const DialogueMovie& acMovie) noexce
 
 void PartyDialogueOverlay::ShowPick(const DialogueMovie& acMovie, const bool aListShown) noexcept
 {
-    if (m_state.Picked != m_shownPick)
+    // A pick waits for its list.
+    if (m_state.Picked != m_shownPick && (m_state.Picked < 0 || aListShown))
     {
-        if (m_state.Picked >= 0 && aListShown)
+        if (m_state.Picked >= 0)
             acMovie.Invoke(kListSelectTopic, static_cast<double>(m_state.Picked));
-        else if (m_shownPick >= 0)
+        else
             acMovie.Invoke(kListUpdate); // Gives the options their own colours back.
         m_shownPick = m_state.Picked;
     }
@@ -412,6 +425,13 @@ int32_t PartyDialogueOverlay::FindTopicAt(const double aListIndex) const noexcep
 
 int32_t PartyDialogueOverlay::ReadSelectedTopic(const DialogueMovie& acMovie) const noexcept
 {
+    // The option's own index, in case a menu puts its options in another order.
+    if (const auto cTopic = acMovie.GetNumber(kSelectedTopic))
+    {
+        const bool cKnown = std::any_of(m_state.Topics.begin(), m_state.Topics.end(), [&cTopic](const uint32_t aIndex) { return *cTopic == static_cast<double>(aIndex); });
+        return cKnown ? static_cast<int32_t>(*cTopic) : -1;
+    }
+
     return FindTopicAt(acMovie.GetNumber(kListSelected).value_or(-1.0));
 }
 
@@ -476,16 +496,23 @@ void PartyDialogueOverlay::Play(void* apMovieView, const uint32_t aTopicIndex) n
 
 void PartyDialogueOverlay::UpdateTags(Frame& aFrame, const bool aListUp, const double aDelta) noexcept
 {
-    const size_t cKnown = m_tags.size();
-    m_tags.resize(m_state.Players.size());
+    // A player's colour and fade follow them when someone before them leaves.
+    Vector<Tag> tags(m_state.Players.size());
+    for (size_t i = 0; i < tags.size(); ++i)
+    {
+        const auto cIt = std::find_if(m_tags.begin(), m_tags.end(), [this, i](const Tag& acTag) { return acTag.Info.Id == m_state.Players[i].Id; });
+        if (cIt != m_tags.end())
+            tags[i] = *cIt;
+        else
+            tags[i].Tint = MakeColour<Colour>(kWhite);
+    }
+    m_tags = std::move(tags);
     const float cDelta = static_cast<float>(std::min(aDelta, 0.1));
 
     for (size_t i = 0; i < m_tags.size(); ++i)
     {
         Tag& tag = m_tags[i];
         tag.Info = m_state.Players[i];
-        if (i >= cKnown)
-            tag.Tint = MakeColour<Colour>(kWhite);
 
         // This player's own selection and idling are known here before the leader's snapshot brings them back.
         if (tag.Info.IsSelf)
@@ -529,7 +556,8 @@ void PartyDialogueOverlay::ReadRows(Frame& aFrame, const DialogueMovie& acMovie,
             const float cX = acMovie.GetFloat(Path(cField, "_x"));
             const float cWidth = acMovie.GetFloat(Path(cField, "_width"));
             const float cTextWidth = acMovie.GetFloat(Path(cField, "textWidth"));
-            const float cLines = std::max(1.f, acMovie.GetFloat(Path(cField, "numLines"), acMovie.GetFloat(Path(cField, "bottomScroll"), 1.f)));
+            const auto cNumLines = acMovie.GetNumber(Path(cField, "numLines"));
+            const float cLines = std::max(1.f, cNumLines ? static_cast<float>(*cNumLines) : acMovie.GetFloat(Path(cField, "bottomScroll"), 1.f));
 
             float textLeft = cX + kFieldMargin;
             if (m_optionAlign == "center")
@@ -585,7 +613,16 @@ void PartyDialogueOverlay::OnDraw() noexcept
     const ImVec2 cDisplay = ImGui::GetIO().DisplaySize;
     const Pen cPen{pDrawList, pFont ? pFont : ImGui::GetFont(), frame.Visible, cDisplay.x / cWidth, cDisplay.y / cHeight};
 
-    m_placedNames.resize(frame.Tags.size());
+    Vector<PlacedName> placedNames(frame.Tags.size());
+    for (size_t i = 0; i < placedNames.size(); ++i)
+    {
+        const uint32_t cId = frame.Tags[i].Info.Id;
+        const auto cIt = std::find_if(m_placedNames.begin(), m_placedNames.end(), [cId](const PlacedName& acName) { return acName.PlayerId == cId; });
+        if (cIt != m_placedNames.end())
+            placedNames[i] = std::move(*cIt);
+        placedNames[i].PlayerId = cId;
+    }
+    m_placedNames = std::move(placedNames);
     for (const Row& cRow : frame.Rows)
         DrawRow(cPen, frame, cRow);
 

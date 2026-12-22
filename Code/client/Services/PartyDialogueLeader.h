@@ -75,7 +75,6 @@ private:
     [[nodiscard]] Vector<uint32_t> FindPlayersInRange(const Actor* apCenter) const noexcept;
     void EndConversation() noexcept;
     void HandleStartRequest(const StartRequest& acRequest) noexcept;
-    [[nodiscard]] size_t MeasureSnapshot(const DialogueSnapshot& acSnapshot) noexcept;
 
     // Forgets the conversation (the sequence numbers keep counting).
     void ClearConversationLocked() noexcept;
@@ -92,6 +91,9 @@ private:
     void RefreshVoteListsLocked() noexcept;
     [[nodiscard]] const DialogueTopic* FindTopicLocked(uint32_t aTopicIndex) const noexcept;
     void NoticeLocked(String aText) noexcept;
+    // aTopicIndex: UINT32_MAX for none.
+    void SetHoverLocked(uint32_t aPlayerId, uint32_t aTopicIndex) noexcept;
+    void SetIdleLocked(uint32_t aPlayerId, bool aIdle) noexcept;
     // Ends the turn: votes that come in for it now are stale.
     void CloseTurnLocked() noexcept;
 
@@ -143,6 +145,5 @@ private:
     // Main thread only from here.
     // The vendor the leader is talking to, so it's logged once.
     uint32_t m_vendorFormId{0};
-    Vector<uint8_t> m_measureBuffer{};
     PartyDialogueOverlay m_overlay;
 };

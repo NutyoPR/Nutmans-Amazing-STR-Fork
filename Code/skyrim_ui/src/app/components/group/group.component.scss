@@ -9,6 +9,7 @@
 
     &.in-dialogue {
       opacity: 0;
+      pointer-events: none;
     }
     display: flex;
     flex-direction: column;

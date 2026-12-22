@@ -93,7 +93,6 @@ void DebugService::DrawPartyDialogueView()
     {
         ImGui::Text("Update: avg %llu us, max %llu us (%llu updates)", Average(cStats.UpdateTotalUs, cStats.Updates), cStats.UpdateMaxUs, cStats.Updates);
         ImGui::Text("Hooks: avg %llu us, max %llu us (%llu calls)", Average(cStats.HookTotalUs, cStats.HookCalls), cStats.HookMaxUs, cStats.HookCalls);
-        ImGui::Text("Snapshot size: avg %llu bytes, max %llu bytes", Average(cStats.SnapshotBytesTotal, cStats.SnapshotsSent), cStats.SnapshotBytesMax);
         ImGui::Text("Vote reached the leader: last %llu ms, max %llu ms (%llu)", cStats.VoteAckLastMs, cStats.VoteAckMaxMs, cStats.VoteAcks);
         ImGui::Text("Calls into the party menu: %llu", cStats.MirrorInvokes);
         ImGui::Text("Movie calls captured: %llu", cStats.MovieCallsCaptured);

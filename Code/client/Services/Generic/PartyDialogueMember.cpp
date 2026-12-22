@@ -131,6 +131,8 @@ void PartyDialogueMember::Reset(const bool aActive) noexcept
 
     m_leaderId = 0;
     m_leaderSnapshotChanged = false;
+    // One still on its way comes up otherwise, with nothing left to close it.
+    const bool cCloseMenu = m_mirrorOpen || m_mirrorRequested;
     m_closingMirror = m_mirrorOpen;
     m_mirrorRequested = false;
     m_mirrorRequestAge = 0.0;
@@ -147,7 +149,7 @@ void PartyDialogueMember::Reset(const bool aActive) noexcept
     m_busy = false;
     m_busyCooldown = 0.0;
 
-    if (m_mirrorOpen)
+    if (cCloseMenu)
         PartyDialogueMenu::Close();
 }
 
@@ -199,20 +201,6 @@ void PartyDialogueMember::Update(const double aDelta) noexcept
     if (m_checkLocalConversation.exchange(false, std::memory_order_relaxed))
         CheckLocalConversation();
 
-    // The leader's game didn't open the conversation the player asked for (it's busy, or the leader walked off).
-    if (m_moveRequestFormId != 0)
-    {
-        if (m_mirrorOpen)
-            m_moveRequestFormId = 0;
-        else if (ElapsedMs(m_moveRequestedAt) >= kMoveRequestTimeoutMs)
-        {
-            spdlog::info("[PartyDialogue] The leader's game didn't open the conversation with {:X}", m_moveRequestFormId);
-            const char* pName = GetName(Cast<Actor>(TESForm::GetById(m_moveRequestFormId)));
-            PostToChat(m_world, {String(fmt::format("The party leader can't talk to {} right now.", pName).c_str())});
-            m_moveRequestFormId = 0;
-        }
-    }
-
     const bool cChanged = std::exchange(m_leaderSnapshotChanged, false);
     const DialogueSnapshot& cSnapshot = m_leaderSnapshot;
 
@@ -230,6 +218,20 @@ void PartyDialogueMember::Update(const double aDelta) noexcept
 
     const bool cListed = cSnapshot.InConversation && Contains(cSnapshot.Participants, cLocalId);
 
+    // The leader's game didn't open the conversation the player asked for (it's busy, or the leader walked off).
+    if (m_moveRequestFormId != 0)
+    {
+        if (cListed)
+            m_moveRequestFormId = 0;
+        else if (ElapsedMs(m_moveRequestedAt) >= kMoveRequestTimeoutMs)
+        {
+            spdlog::info("[PartyDialogue] The leader's game didn't open the conversation with {:X}", m_moveRequestFormId);
+            const char* pName = GetName(Cast<Actor>(TESForm::GetById(m_moveRequestFormId)));
+            PostToChat(m_world, {String(fmt::format("The party leader can't talk to {} right now.", pName).c_str())});
+            m_moveRequestFormId = 0;
+        }
+    }
+
     // A step out (Tab) lasts for this conversation only.
     if (!cSnapshot.InConversation)
         m_stepOutUntil = {};
@@ -239,6 +241,17 @@ void PartyDialogueMember::Update(const double aDelta) noexcept
     // menu of theirs delays the party's menu until it closes.
     const bool cWantMirror = cListed && !cSteppedOut && (m_mirrorOpen || !m_busy);
     m_mirrorRequestAge += aDelta;
+
+    // Fading out. A conversation that starts meanwhile gets a new menu once this one is gone.
+    if (m_mirrorOpen && m_closingMirror)
+    {
+        if (m_mirrorRequestAge > kMirrorRequestTimeout)
+        {
+            PartyDialogueMenu::Close();
+            m_mirrorRequestAge = 0.0;
+        }
+        return;
+    }
 
     if (cWantMirror && !m_mirrorOpen)
     {
@@ -255,28 +268,20 @@ void PartyDialogueMember::Update(const double aDelta) noexcept
 
     if (!cWantMirror && m_mirrorOpen)
     {
-        if (!m_closingMirror)
-        {
-            // Fade out as the game's menu does; the movie then calls CloseMenu and FadeDone, and FadeDone closes it.
-            m_closingMirror = true;
-            m_mirrorRequestAge = 0.0;
-            if (auto* pMenu = PartyDialogueMenu::Get())
-                pMenu->Invoke(GameDialogueMenu::kStartHideMenu);
-            const char* pReason = !cSnapshot.InConversation ? "the conversation ended" : cSteppedOut ? "stepped out for a few seconds" : "no longer taking part";
-            spdlog::info("[PartyDialogue] Closing the party dialogue menu ({})", pReason);
-        }
-        else if (m_mirrorRequestAge > kMirrorRequestTimeout)
-        {
-            PartyDialogueMenu::Close();
-            m_mirrorRequestAge = 0.0;
-        }
+        // Fade out as the game's menu does; the movie then calls CloseMenu and FadeDone, and FadeDone closes it.
+        m_closingMirror = true;
+        m_mirrorRequestAge = 0.0;
+        if (auto* pMenu = PartyDialogueMenu::Get())
+            pMenu->Invoke(GameDialogueMenu::kStartHideMenu);
+        const char* pReason = !cSnapshot.InConversation ? "the conversation ended" : cSteppedOut ? "stepped out for a few seconds" : "no longer taking part";
+        spdlog::info("[PartyDialogue] Closing the party dialogue menu ({})", pReason);
         return;
     }
 
-    if (m_mirrorOpen && !m_closingMirror && (cChanged || !m_mirrorPrimed))
+    if (m_mirrorOpen && (cChanged || !m_mirrorPrimed))
         ApplyToMenu(!m_mirrorPrimed);
 
-    if (m_mirrorOpen && !m_closingMirror && m_mirrorPrimed)
+    if (m_mirrorOpen && m_mirrorPrimed)
     {
         if (const PartyDialogueMenu* pMenu = PartyDialogueMenu::Get())
             m_overlay.Update(pMenu->uiMovie, aDelta);
@@ -307,11 +312,12 @@ void PartyDialogueMember::ApplyToMenu(const bool aFull) noexcept
         invoke(GameDialogueMenu::kSetSpeakerName, &cName, 1);
     }
 
-    // The party settled on an option: the menu plays it as a click would, unless the player's own click already did.
-    if (!aFull && !cSnapshot.PickShown && cSnapshot.PickedIndex >= 0 && (cSnapshot.PickSeq != cShown.PickSeq || cShown.PickShown))
+    // The party settled on an option: the menu plays it as a click would, unless the player's own click already did or the
+    // next list is here already.
+    const bool cNewTurn = aFull || cSnapshot.TurnSeq != cShown.TurnSeq;
+    if (!cNewTurn && !cSnapshot.PickShown && cSnapshot.PickedIndex >= 0 && (cSnapshot.PickSeq != cShown.PickSeq || cShown.PickShown))
         m_overlay.Play(pMenu->uiMovie, static_cast<uint32_t>(cSnapshot.PickedIndex));
 
-    const bool cNewTurn = aFull || cSnapshot.TurnSeq != cShown.TurnSeq;
     if (cNewTurn || !IsSameTopicList(cSnapshot.Topics, cShown.Topics) || cSnapshot.SelectedIndex != cShown.SelectedIndex)
     {
         Vector<GFxValue> args;
@@ -499,6 +505,10 @@ void PartyDialogueMember::SendVote(const uint8_t aKind, const uint32_t aSeq, con
     request.Seq = aSeq;
     request.Value = aValue;
     m_transport.Send(request);
+
+    // The leader doesn't count this one either.
+    if (aKind == DialogueVoteRequest::kSpeechcraft)
+        return;
 
     std::scoped_lock lock(m_mutex);
     ++m_stats.VotesSent;

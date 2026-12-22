@@ -155,13 +155,20 @@ bool DialogueMovie::ReplaceFunction(const char* apPath, const char* apOriginalPa
 
     MovieValue original;
     ReadVariable(m_pView, apPath, original);
-    if (original.Value.GetType() != GFxValue::kObject || !WriteVariable(m_pView, apOriginalPath, original.Value))
+    if (original.Value.GetType() != GFxValue::kObject)
         return false;
 
     POINTER_SKYRIMSE(TCreateFunction, s_createFunction, 82225);
     MovieValue function;
     s_createFunction.Get()(m_pView, &function.Value, apHandler, apUserData);
-    return function.Value.GetType() == GFxValue::kObject && WriteVariable(m_pView, apPath, function.Value);
+    if (function.Value.GetType() != GFxValue::kObject || !WriteVariable(m_pView, apOriginalPath, original.Value))
+        return false;
+    if (WriteVariable(m_pView, apPath, function.Value))
+        return true;
+
+    // The saved original means it's replaced: not this time.
+    WriteVariable(m_pView, apOriginalPath, GFxValue{});
+    return false;
 }
 
 DialogueMovie::Rect DialogueMovie::GetVisibleRect() const noexcept
