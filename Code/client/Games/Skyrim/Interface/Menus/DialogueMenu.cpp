@@ -89,9 +89,6 @@ void HookInvoke(void* apMovieView, const char* apMethod, FxResponseArgsBase& aAr
 
 void HookTopicClicked(const FxDelegateArgs* apArgs)
 {
-    if (const auto cReport = GameDialogueMenu::ReadOverlayReport(apArgs))
-        return World::Get().GetPartyDialogueService().OnOverlayReport(*cReport, false);
-
     if (t_bypass || !apArgs || apArgs->numArgs != 1 || !apArgs->pArgs || apArgs->pArgs[0].GetType() != GFxValue::kNumber)
         return RealTopicClicked(apArgs);
 
@@ -102,7 +99,7 @@ void HookTopicClicked(const FxDelegateArgs* apArgs)
 
     const uint32_t cIndex = static_cast<uint32_t>(cNumber);
     uint32_t playIndex = cIndex;
-    if (!World::Get().GetPartyDialogueService().OnLeaderTopicClicked(cIndex, playIndex))
+    if (!World::Get().GetPartyDialogueService().GetLeader().OnTopicClicked(cIndex, playIndex))
         return;
 
     if (playIndex == cIndex)
@@ -119,7 +116,7 @@ void HookTopicClicked(const FxDelegateArgs* apArgs)
 
 void HookSkipText(const FxDelegateArgs* apArgs)
 {
-    if (t_bypass || World::Get().GetPartyDialogueService().OnLeaderSkip())
+    if (t_bypass || World::Get().GetPartyDialogueService().GetLeader().OnSkip())
         RealSkipText(apArgs);
 }
 } // namespace
@@ -162,33 +159,6 @@ bool InvokePath(void* apMovieView, const char* apPath, const GFxValue* apArgs, u
 
     POINTER_SKYRIMSE(TMovieInvoke, s_movieInvoke, 82665);
     return s_movieInvoke.Get()(apMovieView, apPath, apArgs, aCount);
-}
-
-std::optional<OverlayReport> ReadOverlayReport(const FxDelegateArgs* apArgs) noexcept
-{
-    if (!apArgs || apArgs->numArgs != 2 || !apArgs->pArgs || apArgs->pArgs[0].GetType() != GFxValue::kNumber || apArgs->pArgs[1].GetType() != GFxValue::kString)
-        return std::nullopt;
-
-    const char* pTag = apArgs->pArgs[1].GetString();
-    if (!pTag)
-        return std::nullopt;
-
-    const double cNumber = apArgs->pArgs[0].value.number;
-    OverlayReport report{};
-    report.Value = cNumber < 0.0 ? -1 : static_cast<int32_t>(cNumber);
-    if (std::strcmp(pTag, "STR_Hover") == 0)
-        report.Type = OverlayReport::kHover;
-    else if (std::strcmp(pTag, "STR_Idle") == 0)
-        report.Type = OverlayReport::kIdle;
-    else if (std::strncmp(pTag, "STR_Log:", 8) == 0)
-    {
-        report.Type = OverlayReport::kLog;
-        report.pText = pTag + 8;
-    }
-    else
-        return std::nullopt;
-
-    return report;
 }
 
 bool PlayTopic(const uint32_t aTopicIndex) noexcept

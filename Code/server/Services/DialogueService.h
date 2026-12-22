@@ -3,7 +3,6 @@
 #include <Events/PacketEvent.h>
 
 struct World;
-struct DialogueStateRequest;
 struct DialogueSnapshotRequest;
 struct DialogueVoteRequest;
 
@@ -21,14 +20,12 @@ struct DialogueService
     TP_NOCOPYMOVE(DialogueService);
 
 protected:
-    void OnDialogueState(const PacketEvent<DialogueStateRequest>& acMessage) const noexcept;
     void OnDialogueSnapshot(const PacketEvent<DialogueSnapshotRequest>& acMessage) const noexcept;
     void OnDialogueVote(const PacketEvent<DialogueVoteRequest>& acMessage) const noexcept;
 
 private:
     World& m_world;
 
-    entt::scoped_connection m_dialogueStateConnection;
     entt::scoped_connection m_dialogueSnapshotConnection;
     entt::scoped_connection m_dialogueVoteConnection;
 };

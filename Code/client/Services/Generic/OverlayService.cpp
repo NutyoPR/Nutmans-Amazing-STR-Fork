@@ -415,7 +415,7 @@ void OverlayService::RunDialogueUpdates() noexcept
     // The game's own dialogue menu, or the party's copy of the leader's: the UI moves the party panel out of the way.
     static const BSFixedString s_dialogueMenu("Dialogue Menu");
     const UI* pUI = UI::Get();
-    const bool cInDialogue = (pUI && pUI->GetMenuOpen(s_dialogueMenu)) || m_world.GetPartyDialogueService().IsMirrorOpen();
+    const bool cInDialogue = (pUI && pUI->GetMenuOpen(s_dialogueMenu)) || m_world.GetPartyDialogueService().GetMember().IsMenuOpen();
     if (cInDialogue == m_inDialogue || !m_pOverlay)
         return;
 

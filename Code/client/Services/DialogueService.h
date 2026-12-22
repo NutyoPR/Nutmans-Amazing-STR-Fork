@@ -9,14 +9,14 @@ struct TransportService;
 struct UpdateEvent;
 struct DisconnectedEvent;
 struct PartyLeftEvent;
-struct NotifyDialogueState;
+struct NotifyDialogueSnapshot;
 struct Actor;
 
 /**
- * @brief Shares who the party leader is talking to, so the leader can drive dialogue and the story.
+ * @brief Decides whether a conversation may start on this client, so the party leader can drive dialogue and the story.
  *
- * The leader's client watches its own conversation and reports the NPC (by server id) through
- * DialogueStateRequest. Members keep the last report and map it back to their local NPC.
+ * Members read who the leader is talking to from the leader's snapshots (PartyDialogueService) and map it to their local
+ * NPC.
  *
  * Policies on top of that state decide whether a conversation may start on this client. Each one is a small check in
  * CheckConversationStart with its own ConversationVerdict, so a fuller dialogue system can add or change them without
@@ -67,16 +67,9 @@ protected:
     void OnUpdate(const UpdateEvent& acEvent) noexcept;
     void OnDisconnected(const DisconnectedEvent& acEvent) noexcept;
     void OnPartyLeft(const PartyLeftEvent& acEvent) noexcept;
-    void OnNotifyDialogueState(const NotifyDialogueState& acMessage) noexcept;
+    void OnNotifyDialogueSnapshot(const NotifyDialogueSnapshot& acMessage) noexcept;
 
 private:
-    // Leader side
-    void UpdateOwnConversation() noexcept;
-    [[nodiscard]] uint32_t FindOwnConversationPartner() const noexcept;
-    // False if the partner has no server id yet.
-    [[nodiscard]] bool SendOwnConversation() const noexcept;
-
-    // Member side
     void ResolveLeaderPartner() noexcept;
     void ReportRefusal(uint32_t aFormId, ConversationVerdict aVerdict) const noexcept;
     // A member's queued talk: what the main thread decided for it, if anything yet. Safe from any thread.
@@ -118,13 +111,9 @@ private:
     mutable std::mutex m_queuedTalkMutex;
     mutable QueuedTalk m_queuedTalk{};
 
-    // Leader: the NPC we last reported, by local form id.
-    uint32_t m_ownPartnerFormId{0};
-    // Leader: party size at the last report, to update members who join mid-conversation.
-    size_t m_reportedPartySize{0};
-    // Member: the leader's partner by server id, as reported. It's looked up locally again every so often,
+    // The leader's partner by server id, 0 if none. It's looked up locally again every so often,
     // because the NPC can load or unload here at any time.
-    std::optional<uint32_t> m_leaderPartnerServerId{};
+    uint32_t m_leaderPartnerServerId{0};
     double m_resolveCooldown{0.0};
     // Leader seen at the last update; a new leader starts from a clean state.
     uint32_t m_lastLeaderId{0};
@@ -133,5 +122,5 @@ private:
     entt::scoped_connection m_updateConnection;
     entt::scoped_connection m_disconnectedConnection;
     entt::scoped_connection m_partyLeftConnection;
-    entt::scoped_connection m_dialogueStateConnection;
+    entt::scoped_connection m_snapshotConnection;
 };

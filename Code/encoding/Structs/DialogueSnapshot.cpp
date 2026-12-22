@@ -70,7 +70,6 @@ void DialogueSnapshot::Serialize(TiltedPhoques::Buffer::Writer& aWriter) const n
     // Shifted so -1 (none) fits a var int.
     Serialization::WriteVarInt(aWriter, static_cast<uint64_t>(static_cast<int64_t>(SelectedIndex) + 1));
     Serialization::WriteBool(aWriter, ListShown);
-    Serialization::WriteBool(aWriter, HideExit);
     WriteIds(aWriter, Participants);
     WriteIds(aWriter, TopicVoters);
     WriteIds(aWriter, SkipVoters);
@@ -100,7 +99,6 @@ void DialogueSnapshot::Deserialize(TiltedPhoques::Buffer::Reader& aReader) noexc
 
     SelectedIndex = static_cast<int32_t>(static_cast<int64_t>(Serialization::ReadVarInt(aReader)) - 1);
     ListShown = Serialization::ReadBool(aReader);
-    HideExit = Serialization::ReadBool(aReader);
     ReadIds(aReader, Participants);
     ReadIds(aReader, TopicVoters);
     ReadIds(aReader, SkipVoters);
