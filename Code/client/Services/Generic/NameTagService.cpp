@@ -11,6 +11,7 @@
 #include <Actor.h>
 #include <Games/ActorExtension.h>
 #include <Games/Skyrim/Interface/Menus/HUDMenuUtils.h>
+#include <Games/Skyrim/Interface/Menus/PartyDialogueMenu.h>
 #include <Games/Skyrim/Interface/UI.h>
 #include <Games/Skyrim/Misc/BSFixedString.h>
 #include <Games/Skyrim/NetImmerse/NiNode.h>
@@ -259,7 +260,7 @@ void NameTagService::OnDraw() noexcept
             return acName && pUI->GetMenuOpen(BSFixedString(acName));
         };
 
-        if (menuOpen("Dialogue Menu") || menuOpen("InventoryMenu") || menuOpen("StatsMenu") ||
+        if (menuOpen("Dialogue Menu") || menuOpen(PartyDialogueMenu::kName) || menuOpen("InventoryMenu") || menuOpen("StatsMenu") ||
             menuOpen("SkillsMenu") || menuOpen("MagicMenu") || menuOpen("MapMenu") || menuOpen("TweenMenu") ||
             menuOpen("FavoritesMenu"))
         {

@@ -50,9 +50,6 @@ struct Stats
     uint64_t HookCalls{};
     uint64_t HookTotalUs{};
     uint64_t HookMaxUs{};
-    // Size of the snapshots sent, serialized.
-    uint64_t SnapshotBytesTotal{};
-    uint64_t SnapshotBytesMax{};
     // Member: from sending a vote to seeing it in the leader's snapshot.
     uint64_t VoteAcks{};
     uint64_t VoteAckLastMs{};

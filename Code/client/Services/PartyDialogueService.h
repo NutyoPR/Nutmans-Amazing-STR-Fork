@@ -3,6 +3,8 @@
 #include <Services/PartyDialogueLeader.h>
 #include <Services/PartyDialogueMember.h>
 
+#include <atomic>
+
 struct UpdateEvent;
 struct DisconnectedEvent;
 struct PartyLeftEvent;
@@ -84,8 +86,9 @@ private:
     PartyDialogueLeader m_leader;
     PartyDialogueMember m_member;
 
+    // Atomic for the debug view, which may draw on another thread.
+    std::atomic<Role> m_role{Role::kNone};
     // Main thread only.
-    Role m_role{Role::kNone};
     uint32_t m_leaderId{0};
     // The counters at the start of the current profiling window, see LogProfile.
     Stats m_profileWindowStart{};

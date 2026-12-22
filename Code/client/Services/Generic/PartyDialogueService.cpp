@@ -180,10 +180,9 @@ void PartyDialogueService::LogProfile() noexcept
 
     const uint64_t cUpdates = now.Updates - start.Updates;
     spdlog::info(
-        "[PartyDialogue] Profile ({}): update avg {} us (max {} us overall); hooks {} calls, avg {} us (max {} us overall); snapshots {} sent, avg {} bytes (max {}), {} received; "
+        "[PartyDialogue] Profile ({}): update avg {} us (max {} us overall); hooks {} calls, avg {} us (max {} us overall); snapshots {} sent, {} received; "
         "votes {} sent, {} received ({} stale); vote ack last {} ms, max {} ms; {} speech checks averaged; {} movie calls into the party menu",
         GetRoleName(), Average(now.UpdateTotalUs - start.UpdateTotalUs, cUpdates), now.UpdateMaxUs, cHooks, Average(now.HookTotalUs - start.HookTotalUs, cHooks), now.HookMaxUs,
-        cSent, Average(now.SnapshotBytesTotal - start.SnapshotBytesTotal, cSent), now.SnapshotBytesMax, cReceived, now.VotesSent - start.VotesSent,
-        now.VotesReceived - start.VotesReceived, now.StaleVotes - start.StaleVotes, now.VoteAckLastMs, now.VoteAckMaxMs, now.SpeechChecksAveraged - start.SpeechChecksAveraged,
-        now.MirrorInvokes - start.MirrorInvokes);
+        cSent, cReceived, now.VotesSent - start.VotesSent, now.VotesReceived - start.VotesReceived, now.StaleVotes - start.StaleVotes, now.VoteAckLastMs, now.VoteAckMaxMs,
+        now.SpeechChecksAveraged - start.SpeechChecksAveraged, now.MirrorInvokes - start.MirrorInvokes);
 }

@@ -730,7 +730,18 @@ void CharacterService::OnAssignCharacter(const AssignCharacterResponse& acMessag
         // away again, several times a second. A 3D load still running on a worker then finds no cell and crashes the
         // game, so leave it where it is; the owner's movement updates take over.
         const TESObjectCELL* pPlayerCell = PlayerCharacter::Get()->parentCell;
-        if (!acMessage.WorldSpaceId && pPlayerCell && m_world.GetModSystem().GetGameId(acMessage.CellId) != pPlayerCell->formID)
+        // Already there: don't move it. Moving an actor takes it out of its furniture (37313 -> 38697, checked in 1.7.104):
+        // the AI stands up, but the exit action goes through PerformAction (38949), which our hook drops for a remote actor,
+        // so the animation stays seated. Assumed to be why Calia never leaves her wall in Enderal's MQ06.
+        constexpr float cSamePlaceDistance = 64.f;
+        const TESForm* pOwnerPlace = TESForm::GetById(m_world.GetModSystem().GetGameId(acMessage.WorldSpaceId ? acMessage.WorldSpaceId : acMessage.CellId));
+        const TESForm* pPlace = acMessage.WorldSpaceId ? static_cast<const TESForm*>(pActor->GetWorldSpace()) : pActor->parentCell;
+        const float cDistance = glm::distance(static_cast<glm::vec3>(pActor->position), static_cast<glm::vec3>(acMessage.Position));
+        if (pPlace && pPlace == pOwnerPlace && cDistance <= cSamePlaceDistance)
+        {
+            spdlog::info("[ActorPlacement] Not moving remote {:X}, it's {:.1f} units from where its owner has it", pActor->formID, cDistance);
+        }
+        else if (!acMessage.WorldSpaceId && pPlayerCell && m_world.GetModSystem().GetGameId(acMessage.CellId) != pPlayerCell->formID)
         {
             spdlog::info("[ActorPlacement] Not moving remote {:X} to the owner's interior {:X}:{:X}, the player isn't in it", pActor->formID,
                          acMessage.CellId.ModId, acMessage.CellId.BaseId);

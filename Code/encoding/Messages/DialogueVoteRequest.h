@@ -12,19 +12,18 @@ struct DialogueVoteRequest final : ClientMessage
     enum Kind : uint8_t
     {
         // Picks a topic of turn Seq.
-        kTopic = 0,
+        kTopic,
         // Asks to skip line Seq.
-        kSkip = 1,
-        // 2 and 3 were leaving and rejoining the conversation: members now stay in until it ends.
+        kSkip,
         // Opens a conversation with NPC Value (server id) on the leader's game, see the client service.
-        kStartConversation = 4,
+        kStartConversation,
         // The member's Speechcraft (Value, times 100), for the party's speech checks.
-        kSpeechcraft = 5,
+        kSpeechcraft,
         // The option the member's selection is on in turn Seq (Value, a topic index; UINT32_MAX for none), shown to the
-        // others. Sent when it changes, at most every few frames.
-        kHover = 6,
+        // others. Sent when it changes.
+        kHover,
         // Whether the member is idle (Value 1: no movement or click for a while) or back (0).
-        kIdle = 7,
+        kIdle,
 
         kCount
     };

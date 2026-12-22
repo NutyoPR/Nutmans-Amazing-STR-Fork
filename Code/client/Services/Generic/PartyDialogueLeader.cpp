@@ -23,8 +23,6 @@ namespace
 constexpr double kParticipantsInterval = 0.5;
 // How long a vote's pick shows in gold on every menu before it plays.
 constexpr double kPickShowSeconds = 0.6;
-// Room to serialize a snapshot in to measure it.
-constexpr size_t kMeasureBufferSize = 1 << 16;
 
 String ReadString(const GFxValue& acValue) noexcept
 {
@@ -119,7 +117,10 @@ void PartyDialogueLeader::OnMovieCall(const char* apMethod, const GFxValue* apAr
 
     if (std::strcmp(apMethod, GameDialogueMenu::kSetSpeakerName) == 0)
     {
-        snapshot.SpeakerName = aCount >= 1 ? ReadString(apArgs[0]) : String();
+        String name = aCount >= 1 ? ReadString(apArgs[0]) : String();
+        if (name == snapshot.SpeakerName)
+            return;
+        snapshot.SpeakerName = std::move(name);
     }
     else if (std::strcmp(apMethod, GameDialogueMenu::kShowDialogueText) == 0)
     {
@@ -150,15 +151,22 @@ void PartyDialogueLeader::OnMovieCall(const char* apMethod, const GFxValue* apAr
         snapshot.SelectedIndex = aCount >= 1 ? static_cast<int32_t>(ReadNumber(apArgs[aCount - 1])) : -1;
         // The game fills the list again while it's up (the playtest lost votes to that). The same options before
         // anything was played are the same turn, and the votes stay. After a pick, even the same list is a new choice.
-        if (!m_turnClosed && snapshot.TurnSeq != 0 && IsSameTopicList(topics, snapshot.Topics))
+        const bool cPickWaits = m_pendingAction.Type == LeaderAction::kPlayTopic;
+        if ((!m_turnClosed || cPickWaits) && snapshot.TurnSeq != 0 && IsSameTopicList(topics, snapshot.Topics))
         {
             ++m_stats.RepeatedTopicLists;
             spdlog::debug("[PartyDialogue] Turn {}: the same {} topics again, votes kept", snapshot.TurnSeq, topics.size());
             return;
         }
 
+        // A pick that hasn't played yet was for the old list.
+        m_pendingAction = {};
+        m_actionDelay = 0.0;
+        snapshot.PickShown = false;
+
         snapshot.Topics = std::move(topics);
         snapshot.ListShown = false;
+        snapshot.VoiceReady = false;
         ++snapshot.TurnSeq;
         m_topicVotes.clear();
         m_hovers.clear();
@@ -172,21 +180,26 @@ void PartyDialogueLeader::OnMovieCall(const char* apMethod, const GFxValue* apAr
     }
     else if (std::strcmp(apMethod, GameDialogueMenu::kShowDialogueList) == 0)
     {
-        if (!snapshot.ListShown)
-            m_listShownAt = Clock::now();
+        // Shown again, or filled again while the pick shows: the turn is over and stays so.
+        if (snapshot.ListShown || m_pendingAction.Type == LeaderAction::kPlayTopic)
+            return;
+        m_listShownAt = Clock::now();
         snapshot.ListShown = true;
     }
     else if (std::strcmp(apMethod, GameDialogueMenu::kNotifyVoiceReady) == 0)
     {
-        // With the player's dialogue subtitles off (bDialogueSubtitles) the game never sends a line's text, only this. It
-        // can also come after a skip or when a menu closes: that only takes back skips asked for so far.
+        // The game sends one after every list too (1405efe90, 1405f0820: the list, then this), which is no line.
+        if (snapshot.ListShown)
+            return;
+        // With the player's dialogue subtitles off (bDialogueSubtitles) the game never sends a line's text, only this. With
+        // the general ones off as well it doesn't send HideDialogueText either (140983e80 doesn't keep the line then), so
+        // VoiceReady may still be set from the line before: each of these is a line of its own.
         if (snapshot.Line.empty())
             StartLineLocked();
         snapshot.VoiceReady = true;
     }
     else
     {
-        // StartHideMenu: the end of the conversation is picked up in Update.
         return;
     }
 
@@ -347,12 +360,7 @@ void PartyDialogueLeader::OnVote(const NotifyDialogueVote& acMessage) noexcept
     {
         if (!m_snapshot.InConversation)
             return;
-        if (acMessage.Value)
-            m_idlePlayers.insert(acMessage.PlayerId);
-        else
-            m_idlePlayers.erase(acMessage.PlayerId);
-        RefreshVoteListsLocked();
-        m_dirty = true;
+        SetIdleLocked(acMessage.PlayerId, acMessage.Value != 0);
         return;
     }
 
@@ -360,12 +368,7 @@ void PartyDialogueLeader::OnVote(const NotifyDialogueVote& acMessage) noexcept
     {
         if (!m_snapshot.InConversation || acMessage.Seq != m_snapshot.TurnSeq)
             return;
-        if (acMessage.Value == UINT32_MAX)
-            m_hovers.erase(acMessage.PlayerId);
-        else
-            m_hovers[acMessage.PlayerId] = acMessage.Value;
-        RefreshVoteListsLocked();
-        m_dirty = true;
+        SetHoverLocked(acMessage.PlayerId, acMessage.Value);
         return;
     }
 
@@ -407,7 +410,6 @@ void PartyDialogueLeader::OnVote(const NotifyDialogueVote& acMessage) noexcept
             break;
         }
         m_topicVotes[acMessage.PlayerId] = acMessage.Value;
-        RefreshVoteListsLocked();
         spdlog::info("[PartyDialogue] Turn {}: {} picked topic {}", m_snapshot.TurnSeq, cName, acMessage.Value);
         break;
     }
@@ -421,7 +423,6 @@ void PartyDialogueLeader::OnVote(const NotifyDialogueVote& acMessage) noexcept
         }
         if (!m_skipVotes.insert(acMessage.PlayerId).second)
             return;
-        RefreshVoteListsLocked();
         spdlog::info("[PartyDialogue] Line {}: {} asked to skip", m_snapshot.LineSeq, cName);
         break;
     case DialogueVoteRequest::kStartConversation:
@@ -449,13 +450,7 @@ void PartyDialogueLeader::OnHover(const int32_t aTopicIndex) noexcept
     if (!m_active || !m_snapshot.InConversation)
         return;
 
-    const uint32_t cLocalId = m_transport.GetLocalPlayerId();
-    if (aTopicIndex < 0)
-        m_hovers.erase(cLocalId);
-    else
-        m_hovers[cLocalId] = static_cast<uint32_t>(aTopicIndex);
-    RefreshVoteListsLocked();
-    m_dirty = true;
+    SetHoverLocked(m_transport.GetLocalPlayerId(), aTopicIndex < 0 ? UINT32_MAX : static_cast<uint32_t>(aTopicIndex));
 }
 
 void PartyDialogueLeader::OnIdle(const bool aIdle) noexcept
@@ -464,11 +459,32 @@ void PartyDialogueLeader::OnIdle(const bool aIdle) noexcept
     if (!m_active || !m_snapshot.InConversation)
         return;
 
-    const uint32_t cLocalId = m_transport.GetLocalPlayerId();
-    if (aIdle)
-        m_idlePlayers.insert(cLocalId);
+    SetIdleLocked(m_transport.GetLocalPlayerId(), aIdle);
+}
+
+void PartyDialogueLeader::SetHoverLocked(const uint32_t aPlayerId, const uint32_t aTopicIndex) noexcept
+{
+    const auto cIt = m_hovers.find(aPlayerId);
+    if ((cIt != m_hovers.end() ? cIt->second : UINT32_MAX) == aTopicIndex)
+        return;
+
+    if (aTopicIndex == UINT32_MAX)
+        m_hovers.erase(cIt);
     else
-        m_idlePlayers.erase(cLocalId);
+        m_hovers[aPlayerId] = aTopicIndex;
+    RefreshVoteListsLocked();
+    m_dirty = true;
+}
+
+void PartyDialogueLeader::SetIdleLocked(const uint32_t aPlayerId, const bool aIdle) noexcept
+{
+    if (Contains(m_snapshot.IdlePlayers, aPlayerId) == aIdle)
+        return;
+
+    if (aIdle)
+        m_idlePlayers.insert(aPlayerId);
+    else
+        m_idlePlayers.erase(aPlayerId);
     RefreshVoteListsLocked();
     m_dirty = true;
 }
@@ -495,12 +511,13 @@ void PartyDialogueLeader::Update(const double aDelta) noexcept
         }
         pSpeaker = nullptr;
     }
-    else if (!pSpeaker && m_vendorFormId != 0)
+    else if (m_vendorFormId != 0)
     {
-        // The menu calls of the shopkeeper's conversation were taken down as any; they mustn't open the next one.
         m_vendorFormId = 0;
+        // The menu calls of the shopkeeper's conversation were taken down as any; they mustn't open the next one. With
+        // someone else speaking already, theirs have replaced them.
         std::scoped_lock lock(m_mutex);
-        if (!m_snapshot.InConversation)
+        if (!pSpeaker && !m_snapshot.InConversation)
             ClearConversationLocked();
     }
 
@@ -548,6 +565,7 @@ void PartyDialogueLeader::Update(const double aDelta) noexcept
         if (!m_snapshot.InConversation || m_speakerFormId != pSpeaker->formID)
         {
             m_snapshot.InConversation = true;
+            m_snapshot.Participants.clear();
             m_speakerFormId = pSpeaker->formID;
             m_snapshot.SpeakerId = FindServerId(m_world, pSpeaker->formID).value_or(0);
             m_partySize = cPartySize;
@@ -635,10 +653,9 @@ void PartyDialogueLeader::Update(const double aDelta) noexcept
         // The same lines the members get with this snapshot.
         PostToChat(m_world, request->Snapshot.Notices);
 
-        const size_t cBytes = MeasureSnapshot(request->Snapshot);
         spdlog::debug(
-            "[PartyDialogue] Sending snapshot: turn {}, line {}, {} topics, players [{}], {} bytes", request->Snapshot.TurnSeq, request->Snapshot.LineSeq,
-            request->Snapshot.Topics.size(), JoinIds(request->Snapshot.Participants), cBytes);
+            "[PartyDialogue] Sending snapshot: turn {}, line {}, {} topics, players [{}]", request->Snapshot.TurnSeq, request->Snapshot.LineSeq, request->Snapshot.Topics.size(),
+            JoinIds(request->Snapshot.Participants));
         m_transport.Send(*request);
     }
 }
@@ -694,6 +711,16 @@ void PartyDialogueLeader::UpdateParticipants(const Actor* apSpeaker) noexcept
         return;
 
     spdlog::info("[PartyDialogue] {} players take part now (were {})", participants.size(), m_snapshot.Participants.size());
+    // What someone who left the party asked for goes with them.
+    for (const uint32_t cId : m_snapshot.Participants)
+    {
+        if (Contains(participants, cId))
+            continue;
+        m_topicVotes.erase(cId);
+        m_skipVotes.erase(cId);
+        m_hovers.erase(cId);
+        m_idlePlayers.erase(cId);
+    }
     m_snapshot.Participants = std::move(participants);
     RefreshVoteListsLocked();
     m_dirty = true;
@@ -709,7 +736,7 @@ void PartyDialogueLeader::EndConversation() noexcept
         const Stats& cStart = m_statsAtStart;
         spdlog::info(
             "[PartyDialogue] Leader conversation with {:X} ended after {} ms: {} topics played ({} split), {} lines skipped, {} votes received ({} stale), {} snapshots sent, "
-            "longest vote {} ms",
+            "longest vote this session {} ms",
             m_speakerFormId, ElapsedMs(m_conversationStartedAt), cNow.TopicsPlayed - cStart.TopicsPlayed, cNow.SplitPicks - cStart.SplitPicks,
             cNow.SkipsPlayed - cStart.SkipsPlayed, cNow.VotesReceived - cStart.VotesReceived, cNow.StaleVotes - cStart.StaleVotes, cNow.SnapshotsSent - cStart.SnapshotsSent,
             cNow.LongestVoteMs);
@@ -969,8 +996,8 @@ void PartyDialogueLeader::CloseTurnLocked() noexcept
     m_turnClosed = true;
     // The menus take the list down as the pick plays; a player who opens the party's menu now mustn't get it.
     m_snapshot.ListShown = false;
-    // Nor is the line before it still up.
-    m_snapshot.VoiceReady = m_snapshot.VoiceReady && !m_snapshot.Line.empty();
+    // Nor is a line without text still up.
+    m_snapshot.VoiceReady = false;
 }
 
 void PartyDialogueLeader::AdjustSpeechCheck(double& aValue) noexcept
@@ -1020,22 +1047,6 @@ void PartyDialogueLeader::AdjustSpeechCheck(double& aValue) noexcept
     }
 
     aValue = cAverage;
-}
-
-size_t PartyDialogueLeader::MeasureSnapshot(const DialogueSnapshot& acSnapshot) noexcept
-{
-    if (m_measureBuffer.size() < kMeasureBufferSize)
-        m_measureBuffer.resize(kMeasureBufferSize);
-
-    TiltedPhoques::ViewBuffer buffer(m_measureBuffer.data(), m_measureBuffer.size());
-    TiltedPhoques::Buffer::Writer writer(&buffer);
-    acSnapshot.Serialize(writer);
-    const size_t cBytes = writer.Size();
-
-    std::scoped_lock lock(m_mutex);
-    m_stats.SnapshotBytesTotal += cBytes;
-    m_stats.SnapshotBytesMax = std::max<uint64_t>(m_stats.SnapshotBytesMax, cBytes);
-    return cBytes;
 }
 
 void PartyDialogueLeader::LogState() const noexcept

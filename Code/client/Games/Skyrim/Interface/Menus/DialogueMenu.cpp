@@ -60,7 +60,7 @@ bool IsMirroredCall(const char* apMethod) noexcept
 
     for (const char* pName :
          {GameDialogueMenu::kSetSpeakerName, GameDialogueMenu::kShowDialogueText, GameDialogueMenu::kHideDialogueText, GameDialogueMenu::kPopulateDialogueList,
-          GameDialogueMenu::kShowDialogueList, GameDialogueMenu::kNotifyVoiceReady, GameDialogueMenu::kStartHideMenu})
+          GameDialogueMenu::kShowDialogueList, GameDialogueMenu::kNotifyVoiceReady})
     {
         if (std::strcmp(apMethod, pName) == 0)
             return true;

@@ -43,6 +43,7 @@ struct PartyDialogueOverlay
 
     struct Player
     {
+        uint32_t Id{};
         String Name{};
         // Topic indices, -1 for none.
         int32_t Hover{-1};
@@ -157,6 +158,7 @@ private:
     // Where a name was last drawn: it fades out there when its option goes.
     struct PlacedName
     {
+        uint32_t PlayerId{};
         ImVec2 Position{};
         std::string Text{};
     };
@@ -195,6 +197,7 @@ private:
     // The menu's movie, and what was set up in it.
     void* m_pMovieView{nullptr};
     bool m_prepared{false};
+    bool m_warnedAboutClicks{false};
     // The options' text size and alignment, 0 until read.
     float m_optionSize{0.f};
     String m_optionAlign{};

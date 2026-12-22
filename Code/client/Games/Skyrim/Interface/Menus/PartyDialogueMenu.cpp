@@ -155,6 +155,9 @@ void OnTopicClicked(const FxDelegateArgs* apArgs)
     if (!apArgs || apArgs->numArgs != 1 || !apArgs->pArgs || apArgs->pArgs[0].GetType() != GFxValue::kNumber)
         return;
 
+    if (const double cIndex = apArgs->pArgs[0].value.number; !(cIndex >= 0.0 && cIndex <= static_cast<double>(UINT32_MAX)))
+        return;
+
     GetMember().OnTopicClicked(static_cast<uint32_t>(apArgs->pArgs[0].value.number));
 }
 
@@ -213,6 +216,10 @@ void PartyDialogueMenu::NotifyPlayerControls(const bool aOpening) noexcept
 
     uint8_t* pControls = *s_playerControls.Get();
     if (!pControls)
+        return;
+
+    // The player's own dialogue menu is up as well: the game puts everything back when that one closes.
+    if (!aOpening && GameDialogueMenu::IsOpen())
         return;
 
     const MenuOpenCloseEventData cEvent{BSFixedString("Dialogue Menu"), aOpening};
