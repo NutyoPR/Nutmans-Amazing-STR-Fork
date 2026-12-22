@@ -23,6 +23,16 @@ bool MenuTopicManager::IsPlayerDialogueSpeaker(const TESObjectREFR* apSpeaker) n
     return pManager && pManager->IsCurrentSpeaker(apSpeaker->GetHandle());
 }
 
+void MenuTopicManager::ClearAfterLoad() noexcept
+{
+    auto* pManager = Get();
+    if (!pManager || !pManager->menuOpen || pManager->speaker)
+        return;
+
+    spdlog::info("A conversation was still marked as open after loading a save, cleared it");
+    pManager->menuOpen = false;
+}
+
 bool TP_MAKE_THISCALL(HookPlayDialogueOption, MenuTopicManager, int32_t aIndex)
 {
     if (apThis->pOptions)

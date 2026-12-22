@@ -7,6 +7,14 @@ struct MenuTopicManager
     static MenuTopicManager* Get() noexcept;
     static bool IsPlayerDialogueSpeaker(const TESObjectREFR* apSpeaker) noexcept;
 
+    /**
+     * @brief Ends what is left of a conversation that was open when a save was loaded. Call once the save is loaded.
+     *
+     * Loading (1405f14b0 in 1.7.104) forgets the speaker but not menuOpen, and the conversation's own end does nothing
+     * without a speaker. The flag then stays until the game is closed, and no NPC can greet the player (14072d690).
+     */
+    static void ClearAfterLoad() noexcept;
+
     bool IsCurrentSpeaker(const BSPointerHandle<TESObjectREFR>& acHandle) const noexcept
     {
         return menuOpen && acHandle && speaker.handle.iBits == acHandle.handle.iBits;
