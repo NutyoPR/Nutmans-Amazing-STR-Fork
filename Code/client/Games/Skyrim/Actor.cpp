@@ -10,6 +10,7 @@
 #include <Misc/MiddleProcess.h>
 #include <Misc/GameVM.h>
 #include <DefaultObjectManager.h>
+#include <Forms/BGSOutfit.h>
 #include <Forms/TESNPC.h>
 #include <Forms/TESFaction.h>
 #include <Forms/TESQuest.h>
@@ -1825,8 +1826,67 @@ bool TP_MAKE_THISCALL(HookIsFleeing, Actor)
 using TSetOutfit = void(void* apVm, uint32_t aStackId, Actor* apActor, TESForm* apOutfit, bool aSleepOutfit);
 static TSetOutfit* RealSetOutfit = nullptr;
 
+// The game marks the items an outfit gave (ExtraOutfitItem) and SetOutfit removes only those. An inventory set from the
+// network has no marks, so the old outfit would stay, and its armor could win over the new one.
+static void RemoveUnmarkedOutfitItems(Actor* apActor, const BGSOutfit* apOutfit) noexcept
+{
+    const auto* pChanges = apActor->GetContainerChanges();
+    if (!pChanges || !pChanges->entries)
+        return;
+
+    // Removing changes the lists, so collect first.
+    Vector<std::pair<TESBoundObject*, ExtraDataList*>> leftovers;
+    for (auto* pEntry : *pChanges->entries)
+    {
+        if (!pEntry || !pEntry->form)
+            continue;
+
+        bool isOutfitItem = false;
+        for (const auto* pItem : apOutfit->outfitItems)
+            isOutfitItem |= pItem == pEntry->form;
+        if (!isOutfitItem)
+            continue;
+
+        int32_t unmarked = pEntry->count;
+        ExtraDataList* pUnmarkedList = nullptr;
+        if (pEntry->dataList)
+        {
+            for (auto* pList : *pEntry->dataList)
+            {
+                if (!pList)
+                    continue;
+
+                if (pList->Contains(ExtraDataType::OutfitItem))
+                {
+                    const auto* pCount = Cast<ExtraCount>(pList->GetByType(ExtraDataType::Count));
+                    unmarked -= pCount ? pCount->count : 1;
+                }
+                else if (!pUnmarkedList || pList->Contains(ExtraDataType::Worn))
+                    pUnmarkedList = pList;
+            }
+        }
+
+        auto* pObject = Cast<TESBoundObject>(pEntry->form);
+        if (pObject && unmarked > 0)
+            leftovers.push_back({pObject, pUnmarkedList});
+    }
+
+    for (const auto& [pObject, pList] : leftovers)
+    {
+        spdlog::info("Removing {:X} of the old outfit from actor {:X}", pObject->formID, apActor->formID);
+        apActor->RemoveItem(pObject, 1, ITEM_REMOVE_REASON::kRemove, pList, nullptr);
+    }
+}
+
 void HookSetOutfit(void* apVm, uint32_t aStackId, Actor* apActor, TESForm* apOutfit, bool aSleepOutfit)
 {
+    if (apActor && apOutfit && !aSleepOutfit && apActor != PlayerCharacter::Get())
+    {
+        const auto* pBase = Cast<TESNPC>(apActor->baseForm);
+        if (pBase && pBase->defaultOutfit && pBase->defaultOutfit != apOutfit)
+            RemoveUnmarkedOutfitItems(apActor, pBase->defaultOutfit);
+    }
+
     RealSetOutfit(apVm, aStackId, apActor, apOutfit, aSleepOutfit);
 
     if (apActor && apOutfit)
