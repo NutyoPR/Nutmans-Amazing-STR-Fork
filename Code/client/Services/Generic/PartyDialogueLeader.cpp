@@ -180,6 +180,7 @@ void PartyDialogueLeader::OnMovieCall(const char* apMethod, const GFxValue* apAr
     }
     else if (std::strcmp(apMethod, GameDialogueMenu::kShowDialogueList) == 0)
     {
+        m_mustAnswer = aCount >= 2 && ReadBool(apArgs[1]);
         // Shown again, or filled again while the pick shows: the turn is over and stays so.
         if (snapshot.ListShown || m_pendingAction.Type == LeaderAction::kPlayTopic)
             return;
@@ -337,6 +338,19 @@ bool PartyDialogueLeader::OnSkip() noexcept
     m_leaderHoldsSkip = true;
     m_allowClick = true;
     spdlog::info("[PartyDialogue] Line {}: leader asked to skip, waiting for {} more", m_snapshot.LineSeq, m_snapshot.Participants.size() - m_snapshot.SkipVoters.size());
+    return false;
+}
+
+bool PartyDialogueLeader::OnCancel() noexcept
+{
+    std::scoped_lock lock(m_mutex);
+    // Leaving ends the conversation for everyone, and an NPC whose greeting is only said once can't start it again: the
+    // quest waits for the answer forever (the High One in Enderal's MQ06). Until the next list, so the reply to the pick
+    // can't be walked out of either.
+    if (!m_active || !m_snapshot.InConversation || !m_mustAnswer || m_snapshot.Participants.size() <= 1)
+        return true;
+
+    spdlog::info("[PartyDialogue] Turn {}: leader pressed Tab, but the party has to answer, ignored", m_snapshot.TurnSeq);
     return false;
 }
 
@@ -771,6 +785,7 @@ void PartyDialogueLeader::ClearConversationLocked() noexcept
     m_leaderHoldsTopic = false;
     m_leaderHoldsSkip = false;
     m_turnClosed = false;
+    m_mustAnswer = false;
     m_allowClick = false;
     m_pendingAction = {};
     m_speakerFormId = 0;
