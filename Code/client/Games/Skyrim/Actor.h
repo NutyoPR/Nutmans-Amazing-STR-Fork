@@ -231,6 +231,7 @@ struct Actor : TESObjectREFR
     void SetMagicEquipment(const MagicEquipment& acEquipment) noexcept;
     void SetEssentialEx(bool aSet) noexcept;
     void SetNoBleedoutRecovery(bool aSet) noexcept;
+    void SetLifeState(uint32_t aLifeState) noexcept;
     void SetPlayerRespawnMode(bool aSet = true) noexcept;
     void SetPlayerTeammate(bool aSet) noexcept;
 
@@ -266,6 +267,7 @@ struct Actor : TESObjectREFR
         IS_A_MOUNT = 1 << 1,
         IS_COMMANDED_ACTOR = 1 << 16,
         IS_ESSENTIAL = 1 << 18,
+        IS_PROTECTED = 1 << 19,
     };
 
     // flags1
@@ -284,6 +286,10 @@ struct Actor : TESObjectREFR
         else
             flags2 &= ~ActorFlags::IS_ESSENTIAL;
     }
+
+    // Goes down at zero health instead of dying. A protected actor dies only when the local player kills it.
+    bool GoesDown() const noexcept { return flags2 & (ActorFlags::IS_ESSENTIAL | ActorFlags::IS_PROTECTED); }
+    void SetMortal() noexcept { flags2 &= ~(ActorFlags::IS_ESSENTIAL | ActorFlags::IS_PROTECTED); }
 
     bool IsCommandedActor() const noexcept { return flags2 & ActorFlags::IS_COMMANDED_ACTOR; }
 

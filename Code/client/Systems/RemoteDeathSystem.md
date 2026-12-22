@@ -19,6 +19,24 @@ the animation graph. Queued actions are discarded without
 resetting the differential decoder. Already-dead actors are not resurrected to repair
 their pose; this patch prevents premature death and subsequent living animation replay.
 
+## Essential and protected NPCs
+
+Zero health isn't death for them: they go down and may get back up, for example as a boss's second phase. The copy goes
+down too, but `RemoteComponent::IsDead` stays false, so it keeps replaying its owner's animations. Only the owner's death
+state kills it (`Kill`), which first ends the copy's essential and protected flags: scripts end them on the owner's client
+only.
+
+Checked in Ghidra, Skyrim 1.7.104 (life state: bits 21-24 of actor+0xC8):
+
+- KillImpl (37896, 0x1406A9E50) asks 0x140674030, which reads bits 18 (essential) and 19 (protected, unless the player is
+  the killer) of actor+0x204. When the actor may not die, KillImpl puts it in life state 7 (down) instead.
+- KillImpl returns at once for an actor in life state 7: it calls vtable +0x4C8 (0x1406879A0) with 0, which counts 7 as
+  dead. The script kill (0x140A0E5A0) sets life state 0 first, and so does `Kill`.
+- The life state setter (37612, 0x140693200) turns 1 (dying) and 2 (dead) into 7 while bit 18 is set. That's why the
+  flags aren't put back after the kill.
+- 0x1406C68A0 gets an actor in life state 7 up when its health rises to 1 or more. It has no direct callers, so that the
+  health sync reaches it is assumed.
+
 ## Binary evidence
 
 Read-only Ghidra MCP, Skyrim SE 1.6.1170 unpacked database, image base 0x140000000.
@@ -40,8 +58,8 @@ if (((lVar12 == 0) || (*(char *)(lVar12 + 0x137) != 0)) || (lVar10 == 0)) {
 at [actor+0x68]+0x68. The repository already asserts AIProcess::movementType at 0x137;
 CommonLibSSE-NG names this byte processLevel and defines high as zero. No offsets or
 hooks were added. Requiring a ready animation graph is a conservative source-level
-guard; it is not proven sufficient by the decompilation. Skyrim 1.7.104 was not
-independently inspected, so equivalence remains assumed.
+guard; it is not proven sufficient by the decompilation. This part wasn't
+checked again in Skyrim 1.7.104, so equivalence remains assumed.
 
 ## In-game verification still required
 

@@ -398,6 +398,13 @@ void Actor::SetNoBleedoutRecovery(bool aSet) noexcept
     TiltedPhoques::ThisCall(s_setNoBleedoutRecovery, this, aSet);
 }
 
+void Actor::SetLifeState(uint32_t aLifeState) noexcept
+{
+    TP_THIS_FUNCTION(TSetLifeState, void, Actor, uint32_t);
+    POINTER_SKYRIMSE(TSetLifeState, s_setLifeState, 37612);
+    TiltedPhoques::ThisCall(s_setLifeState, this, aLifeState);
+}
+
 void Actor::DispelAllSpells(bool aNow) noexcept
 {
     magicTarget.DispelAllSpells(aNow);

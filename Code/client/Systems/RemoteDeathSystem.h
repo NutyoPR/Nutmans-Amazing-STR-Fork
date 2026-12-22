@@ -13,6 +13,21 @@ inline bool CanKill(Actor* apActor) noexcept
            apActor->currentProcess->middleProcess && apActor->GetNiNode() && apActor->animationGraphHolder.IsReady();
 }
 
+// The owner has this NPC dead, so its copy can't stay essential or protected: the engine refuses to kill it then. Scripts
+// end that on the owner's client only. The flags stay off: the engine turns a dying essential actor back into a downed one.
+inline void Kill(Actor* apActor) noexcept
+{
+    if (apActor->GoesDown())
+    {
+        spdlog::info("NPC {:X} can't die here but is dead for its owner, it can now", apActor->formID);
+        apActor->SetMortal();
+    }
+    // KillImpl does nothing to an actor that is down. The game's own script kill gets it up first too.
+    if (apActor->actorState.IsEssentialDown())
+        apActor->SetLifeState(0);
+    apActor->Kill();
+}
+
 inline void Apply(Actor* apActor, bool aIsDead) noexcept
 {
     if (!apActor || apActor->GetExtension()->IsPlayer() || apActor->IsDead() == aIsDead)
@@ -27,7 +42,7 @@ inline void Apply(Actor* apActor, bool aIsDead) noexcept
     else if (apActor->GetNiNode())
     {
         spdlog::info("Applying loaded remote NPC death {:X}", apActor->formID);
-        apActor->Kill();
+        Kill(apActor);
     }
 }
 } // namespace RemoteDeathSystem

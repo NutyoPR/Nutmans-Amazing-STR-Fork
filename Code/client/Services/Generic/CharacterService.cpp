@@ -244,7 +244,7 @@ void CharacterService::ReconcileActorData(
             if (aIsLocalOwner)
             {
                 spdlog::info("Killing actor {:X} to match server state, local owner: {}", apActor->formID, aIsLocalOwner);
-                apActor->Kill();
+                RemoteDeathSystem::Kill(apActor);
             }
         }
         // Respawn resets the reference, which re-rolls leveled actors and reloads their 3D. The owner would
@@ -2771,6 +2771,14 @@ void CharacterService::RunRemoteUpdates() noexcept
         if (!cDeadNpc)
             CancelPairRootMotion(pActor, interpolationComponent);
 
+        if (pActor && !pActor->GetExtension()->IsPlayer() && pActor->actorState.IsBleedingOut() != remoteComponent.WasBleedingOut)
+        {
+            remoteComponent.WasBleedingOut = !remoteComponent.WasBleedingOut;
+            spdlog::info(
+                "Remote NPC {:X} {} (health {:.1f}, goes down: {}, owner has it dead: {})", pActor->formID, remoteComponent.WasBleedingOut ? "went into bleedout" : "left bleedout",
+                pActor->GetActorValue(ActorValueInfo::kHealth), pActor->GoesDown(), remoteComponent.IsDead);
+        }
+
         if (!cDeadNpc || !remoteComponent.IsDead)
             continue;
 
@@ -2786,9 +2794,8 @@ void CharacterService::RunRemoteUpdates() noexcept
         if (m_pendingLeveledConforms.find(pActor->formID) != m_pendingLeveledConforms.end())
             continue;
 
-        // The owner has this NPC dead but it is alive here. Kill() can be refused (essential actors, a kill
-        // already queued), and retrying on every tick floods the log and the game, so retry once a second
-        // and give up after a few tries.
+        // The owner has this NPC dead but it is alive here. Kill() can be refused (a kill already queued), and retrying on
+        // every tick floods the log and the game, so retry once a second and give up after a few tries.
         constexpr uint8_t cMaxKillAttempts = 5;
         constexpr double cKillRetryMs = 1000.0;
         // KillImpl only takes a body out of its furniture and ragdolls it in a high process. Killed earlier, a copy
@@ -2803,7 +2810,7 @@ void CharacterService::RunRemoteUpdates() noexcept
         else if (remoteComponent.KillAttempts == cMaxKillAttempts)
             spdlog::warn("Remote NPC {:X} is still alive after {} kills while its owner has it dead, giving up until its body reloads",
                          pActor->formID, cMaxKillAttempts);
-        pActor->Kill();
+        RemoteDeathSystem::Kill(pActor);
     }
 
     auto animatedView = m_world.view<RemoteComponent, RemoteAnimationComponent, InterpolationComponent, FormIdComponent>();
