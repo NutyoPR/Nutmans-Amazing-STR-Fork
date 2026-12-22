@@ -22,8 +22,8 @@ struct Actor;
  * CheckConversationStart with its own ConversationVerdict, so a fuller dialogue system can add or change them without
  * touching the hooks.
  *
- * The state is read from engine hooks, which may run off the main thread, so what they read is kept in atomics.
- * Everything else runs on the main thread.
+ * The state is read from engine hooks, which may run on another thread than our update, so what they read is kept in
+ * atomics or behind a mutex. Everything else runs in our update, which the game calls on changing job threads.
  */
 struct DialogueService
 {
@@ -39,10 +39,8 @@ struct DialogueService
         kLeaderIsTalking,
         // An NPC tries to start a conversation (force-greet) with a member; only the leader is greeted.
         kLeaderIsGreeted,
-        // A member talks to an NPC with the leader nearby: the leader's game opens the conversation for the party.
-        kMovedToLeader,
-        // A member's queued talk (it starts off the main thread, see HighProcessData::greetPending): held back until
-        // the main thread has decided whether it opens here or on the leader's game.
+        // A member talks to an NPC: held back until our next update has decided whether it opens here or, with the
+        // leader nearby, on the leader's game for the whole party.
         kAwaitingDecision,
         // A member's queued talk that went to the leader's game, or with an NPC the leader is talking to: dropped
         // here, as the engine drops one itself.
@@ -72,10 +70,10 @@ protected:
 private:
     void ResolveLeaderPartner() noexcept;
     void ReportRefusal(uint32_t aFormId, ConversationVerdict aVerdict) const noexcept;
-    // A member's queued talk: what the main thread decided for it, if anything yet. Safe from any thread.
-    [[nodiscard]] ConversationVerdict CheckQueuedTalk(uint32_t aFormId) const noexcept;
-    // Main thread: moves the queued talk to the leader's game if it would move when the player talks directly.
-    void DecideQueuedTalk(uint32_t aFormId) noexcept;
+    // A member's held talk: what the update decided for it, if anything yet. Safe from any thread.
+    [[nodiscard]] ConversationVerdict CheckPendingTalk(uint32_t aFormId) const noexcept;
+    // From the update: moves the held talk to the leader's game, or lets it open here.
+    void DecidePendingTalk(uint32_t aFormId) noexcept;
     // On the thread that runs the queued talk, from inside its start: drops it like the engine does.
     static void CancelQueuedTalk(const Actor* apSpeaker) noexcept;
 
@@ -85,16 +83,14 @@ private:
     TransportService& m_transport;
 
     std::atomic<bool> m_isPartyMember{false};
-    // The thread that runs OnUpdate, the game's main thread.
-    std::atomic<uint32_t> m_mainThreadId{0};
     // Local form id of the NPC the leader is talking to, 0 if none or not loaded here.
     std::atomic<uint32_t> m_leaderPartnerFormId{0};
     // Tick of the last refusal reported per verdict, to throttle callers that retry every frame.
     std::array<std::atomic<uint64_t>, static_cast<size_t>(ConversationVerdict::kCount)> m_lastRefusalTicks{};
 
-    // The member's queued talk the main thread decides for. The engine retries the start every AI update while it's
-    // held back, so the decision is picked up by the next try.
-    struct QueuedTalk
+    // The member's talk the update decides for. The engine retries a queued one (HighProcessData::greetPending) every AI
+    // update while it's held back; a direct one is started again by DecidePendingTalk.
+    struct PendingTalk
     {
         enum class State : uint8_t
         {
@@ -108,8 +104,8 @@ private:
         State Decision{State::kNone};
         uint64_t Tick{0};
     };
-    mutable std::mutex m_queuedTalkMutex;
-    mutable QueuedTalk m_queuedTalk{};
+    mutable std::mutex m_pendingTalkMutex;
+    mutable PendingTalk m_pendingTalk{};
 
     // The leader's partner by server id, 0 if none. It's looked up locally again every so often,
     // because the NPC can load or unload here at any time.

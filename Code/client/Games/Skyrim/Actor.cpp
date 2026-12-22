@@ -1895,6 +1895,11 @@ bool TP_MAKE_THISCALL(HookSetDialogueWithPlayer, Actor, bool aStart, bool aForce
     return TiltedPhoques::ThisCall(RealSetDialogueWithPlayer, apThis, aStart, aForceGreet, apTopic);
 }
 
+void Actor::StartDialogueWithPlayer() noexcept
+{
+    TiltedPhoques::ThisCall(RealSetDialogueWithPlayer, this, true, false, nullptr);
+}
+
 static TiltedPhoques::Initializer s_actorHooks(
     []()
     {

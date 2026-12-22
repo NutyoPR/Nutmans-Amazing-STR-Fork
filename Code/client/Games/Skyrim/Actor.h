@@ -247,6 +247,8 @@ struct Actor : TESObjectREFR
     void Respawn() noexcept;
     void PickUpObject(TESObjectREFR* apObject, int32_t aCount, bool aUnk1, float aUnk2) noexcept;
     void SpeakSound(const char* pFile);
+    // As when the player talks to them. Skips our own check of whether the conversation may start on this game.
+    void StartDialogueWithPlayer() noexcept;
     void StartCombatEx(Actor* apTarget) noexcept;
     void SetCombatTargetEx(Actor* apTarget) noexcept;
     void StartCombat(Actor* apTarget) noexcept;

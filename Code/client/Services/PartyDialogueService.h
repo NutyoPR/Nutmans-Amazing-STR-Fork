@@ -27,7 +27,7 @@ struct PartyLeftEvent;
  * Vendors are left out completely: talking to someone in a vendor faction is a normal conversation on each game.
  *
  * A member who talks to an NPC (not a vendor) with the leader within kRange of them doesn't open a conversation of their
- * own: the leader's game opens it, and everyone in range joins (DialogueService's kMovedToLeader). Without the leader
+ * own: the leader's game opens it, and everyone in range joins (DialogueService::DecidePendingTalk). Without the leader
  * nearby the member keeps their own conversation if it only offers small talk; if it offers a story topic (IsStoryQuest
  * in PartyDialogueMember.cpp), the member is told the leader needs to be there.
  *
