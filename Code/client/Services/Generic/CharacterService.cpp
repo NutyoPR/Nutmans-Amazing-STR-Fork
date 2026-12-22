@@ -2748,6 +2748,14 @@ void CharacterService::RunRemoteUpdates() noexcept
         if (!cDeadNpc)
             CancelPairRootMotion(pActor, interpolationComponent);
 
+        if (pActor && !pActor->GetExtension()->IsPlayer() && pActor->actorState.IsBleedingOut() != remoteComponent.WasBleedingOut)
+        {
+            remoteComponent.WasBleedingOut = !remoteComponent.WasBleedingOut;
+            spdlog::info(
+                "Remote NPC {:X} {} (health {:.1f}, goes down: {}, owner has it dead: {})", pActor->formID, remoteComponent.WasBleedingOut ? "went into bleedout" : "left bleedout",
+                pActor->GetActorValue(ActorValueInfo::kHealth), pActor->GoesDown(), remoteComponent.IsDead);
+        }
+
         if (!cDeadNpc || !remoteComponent.IsDead)
             continue;
 

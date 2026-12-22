@@ -341,6 +341,39 @@ void ActorValueService::RunActorValuesUpdates() noexcept
     BroadcastActorValues();
 }
 
+namespace
+{
+// An NPC's owner has it at this health. Zero health only puts an essential or protected NPC down, and its owner may bring
+// it back (a boss's second phase), so its copy isn't dead until the owner's death state says so. Any other NPC dies here
+// right away: held alive at zero health, it would kneel or stand instead of falling into its ragdoll.
+void ApplyOwnerHealth(World& aWorld, const entt::entity aEntity, Actor* apActor, const float aHealth) noexcept
+{
+    if (aHealth > 0.f || apActor->GoesDown())
+    {
+        apActor->ForceActorValue(ActorValueOwner::ForceMode::DAMAGE, ActorValueInfo::kHealth, aHealth);
+        // Healing gets it up again, the engine does that itself. A body that isn't ready yet follows its owner's actions.
+        if (aHealth <= 0.f && !apActor->actorState.IsBleedingOut() && !apActor->IsDead() && !aWorld.any_of<WaitingFor3D>(aEntity) && RemoteDeathSystem::CanKill(apActor))
+            apActor->Kill();
+        return;
+    }
+
+    if (auto* pRemote = aWorld.try_get<RemoteComponent>(aEntity))
+        pRemote->IsDead = true;
+
+    // A body that isn't loaded yet dies once it is, see CharacterService::RunRemoteUpdates. Zero health now would leave it
+    // dead without its physical death, on its feet.
+    if (auto* pWaiting = aWorld.try_get<WaitingFor3D>(aEntity))
+    {
+        pWaiting->SpawnRequest.IsDead = true;
+        apActor->ForceActorValue(ActorValueOwner::ForceMode::DAMAGE, ActorValueInfo::kHealth, 1.f);
+        return;
+    }
+
+    apActor->ForceActorValue(ActorValueOwner::ForceMode::DAMAGE, ActorValueInfo::kHealth, aHealth);
+    RemoteDeathSystem::Apply(apActor, true);
+}
+} // namespace
+
 void ActorValueService::OnHealthChangeBroadcast(const NotifyHealthChangeBroadcast& acMessage) const noexcept
 {
     Actor* pActor = Utils::GetByServerId<Actor>(acMessage.Id);
@@ -352,50 +385,23 @@ void ActorValueService::OnHealthChangeBroadcast(const NotifyHealthChangeBroadcas
 
     DamageDiagnostics::OnHealthBroadcastReceived(acMessage.Id, acMessage.DeltaHealth);
 
-    // A dead body with health can end up back on its feet, and there's nothing to take that health away again.
-    if (!pActor->GetExtension()->IsPlayer() && pActor->GetExtension()->IsRemote() && pActor->IsDead())
-        return;
-
     // A player's health is owned by their own client, hits on it arrive as NotifyPlayerHit. Copies of other players
-    // take their owner's health from the actor value sync.
-    if (pActor->GetExtension()->IsPlayer())
+    // take their owner's health from the actor value sync. A dead body with health can end up back on its feet.
+    if (pActor->GetExtension()->IsPlayer() || pActor->IsDead())
         return;
 
     const float newHealth = pActor->GetActorValue(ActorValueInfo::kHealth) + acMessage.DeltaHealth;
-    if (!pActor->GetExtension()->IsPlayer() && pActor->GetExtension()->IsRemote() && !pActor->IsDead() && newHealth <= 0.f)
+    const auto entity = Utils::FindEntityByServerId(acMessage.Id);
+    if (entity && pActor->GetExtension()->IsRemote())
     {
-        const auto entity = Utils::FindEntityByServerId(acMessage.Id);
-        if (entity && m_world.all_of<RemoteComponent>(*entity))
-        {
-            // An essential NPC only goes down, see RemoteDeathSystem::PutDown.
-            const bool cIsEssential = pActor->IsEssential();
-            if (!cIsEssential)
-                m_world.get<RemoteComponent>(*entity).IsDead = true;
-            // A body that isn't loaded yet dies once it is, see RunRemoteUpdates. Zero health now would leave it
-            // dead without its physical death, on its feet.
-            if (auto* pWaiting = m_world.try_get<WaitingFor3D>(*entity))
-            {
-                if (!cIsEssential)
-                    pWaiting->SpawnRequest.IsDead = true;
-                pActor->ForceActorValue(ActorValueOwner::ForceMode::DAMAGE, ActorValueInfo::kHealth, 1.f);
-                return;
-            }
-        }
+        ApplyOwnerHealth(m_world, *entity, pActor, newHealth);
+        return;
     }
 
-    // A loaded copy dies right away from the killing blow, the same as on dev. Holding it alive at 1 health until
-    // the death state sync arrived let it replay the owner's dying animation as a living actor, so it knelt or stood
-    // instead of falling into its ragdoll.
+    // Someone else's hit on an NPC that runs here.
     pActor->ForceActorValue(ActorValueOwner::ForceMode::DAMAGE, ActorValueInfo::kHealth, newHealth);
-
-    const float health = pActor->GetActorValue(ActorValueInfo::kHealth);
-    if (!pActor->IsDead() && health <= 0.f)
-    {
-        ActorExtension* pExtension = pActor->GetExtension();
-        // Players should never be killed
-        if (!pExtension->IsPlayer() && !RemoteDeathSystem::PutDown(pActor))
-            pActor->Kill();
-    }
+    if (pActor->GetActorValue(ActorValueInfo::kHealth) <= 0.f && !pActor->IsDead())
+        pActor->Kill();
 
     // TODO(cosideci): find fix for player health sync so this can be used again
     /*
@@ -422,29 +428,9 @@ void ActorValueService::OnActorValueChanges(const NotifyActorValueChanges& acMes
         // any drift from hits that the owner never applied. A dead copy keeps its health, or it gets back up.
         if (key == ActorValueInfo::kHealth && pActor->GetExtension()->IsRemote() && (pActor->GetExtension()->IsPlayer() || !pActor->IsDead()))
         {
-            // An NPC whose owner has it at zero health is dead there. Left alive at zero health, the copy kneels
-            // instead of falling, so it dies here too, the same as from a killing blow in OnHealthChangeBroadcast().
-            // An essential one is only down there.
-            if (!pActor->GetExtension()->IsPlayer() && value <= 0.f && pActor->IsEssential())
+            if (!pActor->GetExtension()->IsPlayer())
             {
-                pActor->ForceActorValue(ActorValueOwner::ForceMode::DAMAGE, key, value);
-                if (!m_world.any_of<WaitingFor3D>(*entity))
-                    RemoteDeathSystem::PutDown(pActor);
-                continue;
-            }
-
-            if (!pActor->GetExtension()->IsPlayer() && value <= 0.f)
-            {
-                if (auto* pRemote = m_world.try_get<RemoteComponent>(*entity))
-                    pRemote->IsDead = true;
-                if (auto* pWaiting = m_world.try_get<WaitingFor3D>(*entity))
-                {
-                    pWaiting->SpawnRequest.IsDead = true;
-                    continue;
-                }
-
-                pActor->ForceActorValue(ActorValueOwner::ForceMode::DAMAGE, key, value);
-                RemoteDeathSystem::Apply(pActor, true);
+                ApplyOwnerHealth(m_world, *entity, pActor, value);
                 continue;
             }
 
