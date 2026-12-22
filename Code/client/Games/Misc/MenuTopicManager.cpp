@@ -23,16 +23,6 @@ bool MenuTopicManager::IsPlayerDialogueSpeaker(const TESObjectREFR* apSpeaker) n
     return pManager && pManager->IsCurrentSpeaker(apSpeaker->GetHandle());
 }
 
-bool MenuTopicManager::CanWalkAway() const noexcept
-{
-    // What the game asks when the player leaves (35294, 1405f0ad0 in 1.7.104): looks the line up in the map of Walk Away
-    // topics, null if it has none.
-    using TGetWalkAwayTopic = void*(const TESTopicInfo* apLine);
-    POINTER_SKYRIMSE(TGetWalkAwayTopic, s_getWalkAwayTopic, 35321);
-
-    return lineWithAnswers && s_getWalkAwayTopic.Get()(lineWithAnswers);
-}
-
 bool TP_MAKE_THISCALL(HookPlayDialogueOption, MenuTopicManager, int32_t aIndex)
 {
     if (apThis->pOptions)
