@@ -22,9 +22,9 @@ namespace
 constexpr double kResolveInterval = 0.5;
 // A refused caller usually retries every frame; report at most this often.
 constexpr uint64_t kRefusalReportIntervalMs = 3000;
-// A queued talk's decision older than this is forgotten: the engine stopped retrying it (it drops queued talks when
+// A held talk's decision older than this is forgotten: the engine stopped retrying it (it drops queued talks when
 // the player walks away).
-constexpr uint64_t kQueuedTalkTimeoutMs = 3000;
+constexpr uint64_t kPendingTalkTimeoutMs = 3000;
 
 // The talk was queued and this is the engine retrying it (see HighProcessData::greetPending), not a direct call.
 bool IsQueuedTalk(const Actor* apSpeaker) noexcept
@@ -65,15 +65,10 @@ DialogueService::ConversationVerdict DialogueService::CheckConversationStart(con
     if (!apSpeaker || !IsPartyMember() || IsPrivateConversation(apSpeaker))
         return ConversationVerdict::kAllow;
 
-    // A talk the engine queued (the player talked to an NPC who was still talking) starts from the AI update, off the
-    // main thread, where nothing in the world's entities can be looked at.
-    const bool cOffMainThread = GetCurrentThreadId() != m_mainThreadId.load(std::memory_order_relaxed);
-    const bool cQueuedTalk = !aForceGreet && IsQueuedTalk(apSpeaker);
-
     // Joining the leader's conversation would play its lines twice and split the dialogue state. Members taking part
     // already have it in the party's dialogue menu. A queued talk is dropped, or it opens here once the leader's ends.
     if (IsLeaderTalkingTo(apSpeaker->formID))
-        return cQueuedTalk ? ConversationVerdict::kCancelQueuedTalk : ConversationVerdict::kLeaderIsTalking;
+        return !aForceGreet && IsQueuedTalk(apSpeaker) ? ConversationVerdict::kCancelQueuedTalk : ConversationVerdict::kLeaderIsTalking;
 
     // NPCs walk up to and greet "the player" of the game that runs their AI. The leader claims ownership of the NPCs
     // its game loads, so a force-greet normally plays out on the leader's game. This catches the rest: the leader
@@ -83,22 +78,9 @@ DialogueService::ConversationVerdict DialogueService::CheckConversationStart(con
         return ConversationVerdict::kLeaderIsGreeted;
 
     // The member talks to them: with the leader nearby the conversation is the party's from the start, instead of
-    // opening here first (its greeting played on this game, then the leader took over). It looks through the world's
-    // entities, so a queued talk waits for the main thread to decide; a script on another thread just opens it.
-    if (cOffMainThread)
-    {
-        if (cQueuedTalk)
-            return CheckQueuedTalk(apSpeaker->formID);
-
-        // Logged until we know what still opens story conversations here before they move to the leader's game.
-        spdlog::info("[DialogueService] Talk with {:X} started off the main thread and wasn't queued: it opens on this game", apSpeaker->formID);
-        return ConversationVerdict::kAllow;
-    }
-
-    if (m_world.GetPartyDialogueService().GetMember().CanMoveToLeader(apSpeaker))
-        return ConversationVerdict::kMovedToLeader;
-
-    return ConversationVerdict::kAllow;
+    // opening here first (its greeting played on this game, then the leader took over). Deciding looks through the
+    // world's entities, and the game starts talks and runs our update on changing job threads: the update decides.
+    return CheckPendingTalk(apSpeaker->formID);
 }
 
 void DialogueService::OnConversationRefused(const Actor* apSpeaker, const ConversationVerdict aVerdict) noexcept
@@ -107,23 +89,13 @@ void DialogueService::OnConversationRefused(const Actor* apSpeaker, const Conver
     if (!apSpeaker || aVerdict == ConversationVerdict::kAllow || cIndex >= m_lastRefusalTicks.size())
         return;
 
-    // Every press asks the leader: not throttled (the leader's game ignores a request while it's in a conversation).
-    if (aVerdict == ConversationVerdict::kMovedToLeader)
-    {
-        m_world.GetPartyDialogueService().GetMember().MoveToLeader(apSpeaker);
-        // A queued talk the engine retried on the main thread: dropped here, as off it.
-        if (IsQueuedTalk(apSpeaker))
-            CancelQueuedTalk(apSpeaker);
-        return;
-    }
-
     if (aVerdict == ConversationVerdict::kCancelQueuedTalk)
     {
         CancelQueuedTalk(apSpeaker);
         {
-            std::scoped_lock lock(m_queuedTalkMutex);
-            if (m_queuedTalk.FormId == apSpeaker->formID)
-                m_queuedTalk = {};
+            std::scoped_lock lock(m_pendingTalkMutex);
+            if (m_pendingTalk.FormId == apSpeaker->formID)
+                m_pendingTalk = {};
         }
         spdlog::info(
             "[DialogueService] Dropped the queued talk with {:X}: {}", apSpeaker->formID,
@@ -135,13 +107,13 @@ void DialogueService::OnConversationRefused(const Actor* apSpeaker, const Conver
     {
         const uint32_t cFormId = apSpeaker->formID;
         {
-            std::scoped_lock lock(m_queuedTalkMutex);
+            std::scoped_lock lock(m_pendingTalkMutex);
             const uint64_t cNow = GetTickCount64();
-            if (m_queuedTalk.FormId == cFormId && m_queuedTalk.Decision == QueuedTalk::State::kDeciding && cNow - m_queuedTalk.Tick < kQueuedTalkTimeoutMs)
+            if (m_pendingTalk.FormId == cFormId && m_pendingTalk.Decision == PendingTalk::State::kDeciding && cNow - m_pendingTalk.Tick < kPendingTalkTimeoutMs)
                 return;
-            m_queuedTalk = {cFormId, QueuedTalk::State::kDeciding, cNow};
+            m_pendingTalk = {cFormId, PendingTalk::State::kDeciding, cNow};
         }
-        m_world.GetRunner().Queue([this, cFormId]() { DecideQueuedTalk(cFormId); });
+        m_world.GetRunner().Queue([this, cFormId]() { DecidePendingTalk(cFormId); });
         return;
     }
 
@@ -155,34 +127,48 @@ void DialogueService::OnConversationRefused(const Actor* apSpeaker, const Conver
     m_world.GetRunner().Queue([this, cFormId, aVerdict]() { ReportRefusal(cFormId, aVerdict); });
 }
 
-DialogueService::ConversationVerdict DialogueService::CheckQueuedTalk(const uint32_t aFormId) const noexcept
+DialogueService::ConversationVerdict DialogueService::CheckPendingTalk(const uint32_t aFormId) const noexcept
 {
-    std::scoped_lock lock(m_queuedTalkMutex);
-    if (m_queuedTalk.FormId != aFormId || GetTickCount64() - m_queuedTalk.Tick >= kQueuedTalkTimeoutMs)
+    std::scoped_lock lock(m_pendingTalkMutex);
+    if (m_pendingTalk.FormId != aFormId || GetTickCount64() - m_pendingTalk.Tick >= kPendingTalkTimeoutMs)
         return ConversationVerdict::kAwaitingDecision;
 
-    switch (m_queuedTalk.Decision)
+    switch (m_pendingTalk.Decision)
     {
     // Kept until it times out: the engine can retry a start that still fails, and it would be decided again each time.
-    case QueuedTalk::State::kStayHere: return ConversationVerdict::kAllow;
-    case QueuedTalk::State::kMoved: m_queuedTalk = {}; return ConversationVerdict::kCancelQueuedTalk;
+    case PendingTalk::State::kStayHere: return ConversationVerdict::kAllow;
+    case PendingTalk::State::kMoved: m_pendingTalk = {}; return ConversationVerdict::kCancelQueuedTalk;
     default: return ConversationVerdict::kAwaitingDecision;
     }
 }
 
-void DialogueService::DecideQueuedTalk(const uint32_t aFormId) noexcept
+void DialogueService::DecidePendingTalk(const uint32_t aFormId) noexcept
 {
     auto& partyDialogue = m_world.GetPartyDialogueService().GetMember();
-    const Actor* pSpeaker = Cast<Actor>(TESForm::GetById(aFormId));
+    auto* pSpeaker = Cast<Actor>(TESForm::GetById(aFormId));
+    // Read before moving it: the engine retries a queued talk itself, a direct one was refused for good.
+    const bool cQueued = pSpeaker && IsQueuedTalk(pSpeaker);
     const bool cMove = pSpeaker && partyDialogue.CanMoveToLeader(pSpeaker);
     if (cMove)
         partyDialogue.MoveToLeader(pSpeaker);
 
-    spdlog::info("[DialogueService] Queued talk with {:X}: {}", aFormId, cMove ? "moved to the leader's game" : "opens on this game");
+    spdlog::info("[DialogueService] {} with {:X}: {}", cQueued ? "Queued talk" : "Talk", aFormId, cMove ? "moved to the leader's game" : "opens on this game");
 
-    std::scoped_lock lock(m_queuedTalkMutex);
-    if (m_queuedTalk.FormId == aFormId && m_queuedTalk.Decision == QueuedTalk::State::kDeciding)
-        m_queuedTalk = {aFormId, cMove ? QueuedTalk::State::kMoved : QueuedTalk::State::kStayHere, GetTickCount64()};
+    {
+        std::scoped_lock lock(m_pendingTalkMutex);
+        if (m_pendingTalk.FormId != aFormId || m_pendingTalk.Decision != PendingTalk::State::kDeciding)
+            return;
+
+        // Nothing is left to cancel for a direct talk that moved, and the next press has to ask again.
+        if (cMove && !cQueued)
+            m_pendingTalk = {};
+        else
+            m_pendingTalk = {aFormId, cMove ? PendingTalk::State::kMoved : PendingTalk::State::kStayHere, GetTickCount64()};
+    }
+
+    // Only the refused call again: activating the NPC a second time would run its OnActivate scripts twice.
+    if (!cMove && !cQueued && pSpeaker)
+        pSpeaker->StartDialogueWithPlayer();
 }
 
 void DialogueService::CancelQueuedTalk(const Actor* apSpeaker) noexcept
@@ -227,8 +213,6 @@ void DialogueService::ReportRefusal(const uint32_t aFormId, const ConversationVe
 
 void DialogueService::OnUpdate(const UpdateEvent& acEvent) noexcept
 {
-    m_mainThreadId.store(GetCurrentThreadId(), std::memory_order_relaxed);
-
     const auto& partyService = m_world.GetPartyService();
     const bool cInParty = m_transport.IsOnline() && partyService.IsInParty();
     const bool cIsLeader = cInParty && partyService.IsLeader();
@@ -307,6 +291,6 @@ void DialogueService::Reset() noexcept
     m_leaderPartnerServerId = 0;
     m_resolveCooldown = 0.0;
 
-    std::scoped_lock lock(m_queuedTalkMutex);
-    m_queuedTalk = {};
+    std::scoped_lock lock(m_pendingTalkMutex);
+    m_pendingTalk = {};
 }

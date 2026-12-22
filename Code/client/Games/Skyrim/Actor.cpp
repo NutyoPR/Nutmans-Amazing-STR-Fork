@@ -1909,6 +1909,11 @@ void HookSetOutfit(void* apVm, uint32_t aStackId, Actor* apActor, TESForm* apOut
         World::Get().GetRunner().Trigger(OutfitChangeEvent(apActor->formID));
 }
 
+void Actor::StartDialogueWithPlayer() noexcept
+{
+    TiltedPhoques::ThisCall(RealSetDialogueWithPlayer, this, true, false, nullptr);
+}
+
 static TiltedPhoques::Initializer s_actorHooks(
     []()
     {

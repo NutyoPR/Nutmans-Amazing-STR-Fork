@@ -1709,6 +1709,18 @@ void CharacterService::OnDialogueEvent(const DialogueEvent& acEvent) noexcept
     if (!m_transport.IsConnected())
         return;
 
+    // Nearly every line comes in twice within a few milliseconds. Sent twice, it would restart on the other games.
+    const auto cNow = std::chrono::steady_clock::now();
+    const bool cIsRepeat = acEvent.ActorID == m_lastVoiceActorId && acEvent.VoiceFile == m_lastVoiceFile && cNow - m_lastVoiceTime < kVoiceRepeatWindow;
+    m_lastVoiceActorId = acEvent.ActorID;
+    m_lastVoiceFile = acEvent.VoiceFile;
+    m_lastVoiceTime = cNow;
+    if (cIsRepeat)
+    {
+        spdlog::debug("Not sending the voice line of {:X} again: {}", acEvent.ActorID, acEvent.VoiceFile);
+        return;
+    }
+
     auto view = m_world.view<FormIdComponent>(entt::exclude<ObjectComponent>);
     auto entityIt = std::find_if(view.begin(), view.end(), [view, formId = acEvent.ActorID](auto entity) { return view.get<FormIdComponent>(entity).Id == formId; });
 

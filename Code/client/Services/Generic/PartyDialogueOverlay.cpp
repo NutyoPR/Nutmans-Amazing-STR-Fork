@@ -4,6 +4,8 @@
 #include <Services/NameTagService.h>
 #include <Services/PartyDialogueCommon.h>
 
+#include <Renderer.h>
+#include <Systems/ImageTexture.h>
 #include <World.h>
 
 #include <imgui_internal.h>
@@ -769,42 +771,106 @@ void PartyDialogueOverlay::DrawSkipLine(const Pen& acPen, const Frame& acFrame) 
     acPen.Text(cFontSize, ImVec2(cCentre.x - cIconSize / 2.f - cGap - acPen.Measure(cFontSize, cLabel), cTextY), cTextColour, cLabel);
     acPen.Text(cFontSize, ImVec2(cCentre.x + cIconSize / 2.f + cGap, cTextY), cTextColour, cCount);
 
-    // A button in the style of the game's own button art: a dark face in a grey ring, the label in light grey. Tinted
-    // towards gold rather than painted over.
-    const auto colour = [&](const uint32_t aRgb)
+    const Colour cTint = cSkip.Asked ? MakeColour<Colour>(kGold) : Colour{255.f, 255.f, 255.f};
+    const float cAlpha = (cSkip.Asked ? 1.f : kSkipAlpha) * acFrame.MenuAlpha;
+    if (const ImTextureID cIcon = GetButtonIcon(cSkip.Icon))
     {
-        Colour value = MakeColour<Colour>(aRgb);
-        if (cSkip.Asked)
-        {
-            const Colour cGold = MakeColour<Colour>(kGold);
-            value = {value.R * cGold.R / 255.f, value.G * cGold.G / 255.f, value.B * cGold.B / 255.f};
-        }
-        return WithAlpha(value, (cSkip.Asked ? 1.f : kSkipAlpha) * acFrame.MenuAlpha);
-    };
-
-    // The art's units: 62 across.
-    const float cUnit = cIconSize / 62.f;
-    const bool cIsMouse = cSkip.Icon == SkipLine::Button::kMouse;
-    // The layers are rings around the face, not stacked, so they don't show through each other.
-    const auto ring = [&](const float aOuter, const float aInner, const float aCorner, const uint32_t aRgb)
-    {
-        const float cMiddle = (aOuter + aInner) / 2.f * cUnit;
-        const float cThickness = (aOuter - aInner) * cUnit;
-        if (cIsMouse)
-            acPen.pDrawList->AddRect(
-                ImVec2(cCentre.x - cMiddle, cCentre.y - cMiddle), ImVec2(cCentre.x + cMiddle, cCentre.y + cMiddle), colour(aRgb), aCorner * cUnit, 0, cThickness);
-        else
-            acPen.pDrawList->AddCircle(cCentre, cMiddle, colour(aRgb), 0, cThickness);
-    };
-    ring(31.f, 27.f, 10.5f, 0x55504C);
-    ring(27.f, 23.f, 8.f, 0x8A8580);
-    const float cFace = 23.f * cUnit;
-    if (cIsMouse)
-        acPen.pDrawList->AddRectFilled(ImVec2(cCentre.x - cFace, cCentre.y - cFace), ImVec2(cCentre.x + cFace, cCentre.y + cFace), colour(0x4A4542), 7.f * cUnit);
+        const float cHalf = cIconSize / 2.f;
+        acPen.pDrawList->AddImage(
+            cIcon, ImVec2(cCentre.x - cHalf, cCentre.y - cHalf), ImVec2(cCentre.x + cHalf, cCentre.y + cHalf), ImVec2(0.f, 0.f), ImVec2(1.f, 1.f), WithAlpha(cTint, cAlpha));
+    }
     else
-        acPen.pDrawList->AddCircleFilled(cCentre, cFace, colour(0x4A4542));
+        DrawButton(acPen, cCentre, cIconSize, cSkip.Icon, cTint, cAlpha);
+}
 
-    const std::string cButton = cIsMouse ? "M1" : cSkip.Icon == SkipLine::Button::kXbox ? "A" : "X";
-    const float cButtonFont = (cIsMouse ? 30.f : 36.f) * kFontHeightPerEm * cUnit;
-    acPen.Text(cButtonFont, ImVec2(cCentre.x - acPen.Measure(cButtonFont, cButton) / 2.f, cCentre.y - cButtonFont / 2.f), colour(0xD6D2CC), cButton);
+ImTextureID PartyDialogueOverlay::GetButtonIcon(const SkipLine::Button aButton) noexcept
+{
+    auto& icon = m_buttonIcons[static_cast<size_t>(aButton)];
+    if (!icon)
+    {
+        // The names of the game's own button art, which the mod kept.
+        constexpr std::array<const char*, static_cast<size_t>(SkipLine::Button::kCount)> kFiles{"Mouse1.png", "360_A.png", "PS3_A.png"};
+        const std::filesystem::path cPath = std::filesystem::path("Data/Interface/ImGuiIcons/Icons") / kFiles[static_cast<size_t>(aButton)];
+        icon = LoadImageTexture(BGSRenderer::GetDevice(), cPath);
+        spdlog::info("[PartyDialogue] Skip button: {}", *icon ? cPath.string() : "drawn by us, no ImGui Icons");
+    }
+
+    return icon->Get();
+}
+
+void PartyDialogueOverlay::DrawButton(
+    const Pen& acPen, const ImVec2& acCentre, const float aSize, const SkipLine::Button aButton, const Colour& acTint, const float aAlpha) noexcept
+{
+    const auto colour = [&](const uint32_t aRgb, const float aOpacity)
+    {
+        const Colour cValue = MakeColour<Colour>(aRgb);
+        return WithAlpha(Colour{cValue.R * acTint.R / 255.f, cValue.G * acTint.G / 255.f, cValue.B * acTint.B / 255.f}, aOpacity * aAlpha);
+    };
+
+    // In a square of 26 units: a dark face with a grey ring just inside its edge.
+    const float cUnit = aSize / 26.f;
+    ImDrawList* pDrawList = acPen.pDrawList;
+    const auto at = [&](const float aX, const float aY)
+    {
+        return ImVec2(acCentre.x + (aX - 13.f) * cUnit, acCentre.y + (aY - 13.f) * cUnit);
+    };
+    const auto outline = [&](const float aInset)
+    {
+        if (aButton != SkipLine::Button::kMouse)
+        {
+            pDrawList->PathArcTo(acCentre, (13.f - aInset) * cUnit, 0.f, IM_PI * 2.f, 48);
+            return;
+        }
+
+        // The mouse's left button: its top left corner is the round one.
+        const float cFar = 26.f - aInset;
+        const float cRound = 12.f - aInset;
+        const float cCorner = 6.5f - aInset;
+        pDrawList->PathArcTo(at(aInset + cRound, aInset + cRound), cRound * cUnit, IM_PI, IM_PI * 1.5f, 16);
+        pDrawList->PathArcTo(at(cFar - cCorner, aInset + cCorner), cCorner * cUnit, IM_PI * 1.5f, IM_PI * 2.f, 12);
+        pDrawList->PathArcTo(at(cFar - cCorner, cFar - cCorner), cCorner * cUnit, 0.f, IM_PI * 0.5f, 12);
+        pDrawList->PathArcTo(at(aInset + cCorner, cFar - cCorner), cCorner * cUnit, IM_PI * 0.5f, IM_PI, 12);
+    };
+    outline(0.f);
+    pDrawList->PathFillConvex(colour(0x000000, 0.6f));
+    outline(2.6f);
+    pDrawList->PathStroke(colour(0xA6A8AB, 0.6f), ImDrawFlags_Closed, 1.75f * cUnit);
+
+    // The label, over its own shadow.
+    const auto label = [&](const float aShift, const ImU32 aColour)
+    {
+        const auto quad = [&](const float aTopLeft, const float aTopRight, const float aBottomRight, const float aBottomLeft)
+        {
+            constexpr float cTop = 6.6f;
+            constexpr float cBottom = 19.7f;
+            pDrawList->AddQuadFilled(
+                at(aTopLeft + aShift, cTop + aShift), at(aTopRight + aShift, cTop + aShift), at(aBottomRight + aShift, cBottom + aShift),
+                at(aBottomLeft + aShift, cBottom + aShift), aColour);
+        };
+
+        switch (aButton)
+        {
+        case SkipLine::Button::kMouse:
+            // A narrow M of four strokes, and a 1.
+            quad(8.9f, 10.5f, 9.6f, 8.f);
+            quad(9.2f, 10.7f, 13.1f, 11.8f);
+            quad(14.1f, 15.6f, 13.1f, 11.8f);
+            quad(14.2f, 15.8f, 16.9f, 15.3f);
+            quad(18.7f, 20.4f, 20.4f, 18.7f);
+            pDrawList->AddRectFilled(at(17.4f + aShift, 6.6f + aShift), at(18.7f + aShift, 8.1f + aShift), aColour);
+            break;
+        case SkipLine::Button::kPlayStation:
+            pDrawList->AddLine(at(8.f + aShift, 8.f + aShift), at(18.f + aShift, 18.f + aShift), aColour, 1.8f * cUnit);
+            pDrawList->AddLine(at(18.f + aShift, 8.f + aShift), at(8.f + aShift, 18.f + aShift), aColour, 1.8f * cUnit);
+            break;
+        default:
+        {
+            const float cFont = 15.f * kFontHeightPerEm * cUnit;
+            acPen.Text(cFont, ImVec2(acCentre.x - acPen.Measure(cFont, "A") / 2.f + aShift * cUnit, acCentre.y - cFont / 2.f + aShift * cUnit), aColour, "A");
+            break;
+        }
+        }
+    };
+    label(0.5f, colour(0x000000, 1.f));
+    label(0.f, colour(0xBBBDBF, 1.f));
 }
