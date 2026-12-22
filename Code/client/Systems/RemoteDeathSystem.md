@@ -34,8 +34,15 @@ Checked in Ghidra, Skyrim 1.7.104 (life state: bits 21-24 of actor+0xC8):
   dead. The script kill (0x140A0E5A0) sets life state 0 first, and so does `Kill`.
 - The life state setter (37612, 0x140693200) turns 1 (dying) and 2 (dead) into 7 while bit 18 is set. That's why the
   flags aren't put back after the kill.
-- 0x1406C68A0 gets an actor in life state 7 up when its health rises to 1 or more. It has no direct callers, so that the
-  health sync reaches it is assumed.
+- The setter also sends TESEnterBleedoutEvent, so scripts hear of it on every client.
+- 0x1406C68A0 gets an actor in life state 7 up when its health rises to 1 or more. `UpdateDown` does the same, since it
+  isn't proven that the health sync reaches it.
+
+The setter's bleedout actions are dropped for remote NPCs. What the body shows is its owner's replayed actions, so the
+"left bleedout" log line only proves the life state. The action replay leaves life state 7 alone, both ways.
+
+A local hit stops at 1 health on the copy of an essential or protected NPC: its owner decides. Another player's killing hit
+on a protected NPC kills it at the owner, like the local player's own.
 
 ## Binary evidence
 

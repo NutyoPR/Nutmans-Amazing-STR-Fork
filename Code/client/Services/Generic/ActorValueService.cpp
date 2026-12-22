@@ -348,16 +348,21 @@ namespace
 // right away: held alive at zero health, it would kneel or stand instead of falling into its ragdoll.
 void ApplyOwnerHealth(World& aWorld, const entt::entity aEntity, Actor* apActor, const float aHealth) noexcept
 {
+    auto* pRemote = aWorld.try_get<RemoteComponent>(aEntity);
+    // Late health for an NPC whose death is still waiting for its body.
+    if (pRemote && pRemote->IsDead)
+        return;
+
     if (aHealth > 0.f || apActor->GoesDown())
     {
         apActor->ForceActorValue(ActorValueOwner::ForceMode::DAMAGE, ActorValueInfo::kHealth, aHealth);
-        // Healing gets it up again, the engine does that itself. A body that isn't ready yet follows its owner's actions.
-        if (aHealth <= 0.f && !apActor->actorState.IsBleedingOut() && !apActor->IsDead() && !aWorld.any_of<WaitingFor3D>(aEntity) && RemoteDeathSystem::CanKill(apActor))
-            apActor->Kill();
+        // A body that is still loading goes down once it's there, see CharacterService::RunRemoteUpdates.
+        if (!aWorld.any_of<WaitingFor3D>(aEntity))
+            RemoteDeathSystem::UpdateDown(apActor, aHealth);
         return;
     }
 
-    if (auto* pRemote = aWorld.try_get<RemoteComponent>(aEntity))
+    if (pRemote)
         pRemote->IsDead = true;
 
     // A body that isn't loaded yet dies once it is, see CharacterService::RunRemoteUpdates. Zero health now would leave it
@@ -398,10 +403,16 @@ void ActorValueService::OnHealthChangeBroadcast(const NotifyHealthChangeBroadcas
         return;
     }
 
-    // Someone else's hit on an NPC that runs here.
+    // Another player's hit on an NPC that runs here (heals are only sent by the owner).
     pActor->ForceActorValue(ActorValueOwner::ForceMode::DAMAGE, ActorValueInfo::kHealth, newHealth);
     if (pActor->GetActorValue(ActorValueInfo::kHealth) <= 0.f && !pActor->IsDead())
-        pActor->Kill();
+    {
+        // A player's hit kills a protected NPC, but the engine only knows the player of this client.
+        if (pActor->IsEssential())
+            pActor->Kill();
+        else
+            RemoteDeathSystem::Kill(pActor);
+    }
 
     // TODO(cosideci): find fix for player health sync so this can be used again
     /*

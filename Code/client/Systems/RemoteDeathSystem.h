@@ -19,13 +19,26 @@ inline void Kill(Actor* apActor) noexcept
 {
     if (apActor->GoesDown())
     {
-        spdlog::info("NPC {:X} can't die here but is dead for its owner, it can now", apActor->formID);
+        spdlog::info("NPC {:X} is essential or protected here but has to die, it can now", apActor->formID);
         apActor->SetMortal();
     }
     // KillImpl does nothing to an actor that is down. The game's own script kill gets it up first too.
     if (apActor->actorState.IsEssentialDown())
         apActor->SetLifeState(0);
     apActor->Kill();
+}
+
+// Follows the owner's health down and up again. The life state alone does it: KillImpl would play the death action first.
+inline void UpdateDown(Actor* apActor, const float aHealth) noexcept
+{
+    if (apActor->IsDead())
+        return;
+
+    if (aHealth <= 0.f && apActor->GoesDown() && !apActor->actorState.IsBleedingOut())
+        apActor->SetLifeState(ActorState::kEssentialDown);
+    // The engine gets it up at 1 health too.
+    else if (aHealth >= 1.f && apActor->actorState.IsEssentialDown())
+        apActor->SetLifeState(0);
 }
 
 inline void Apply(Actor* apActor, bool aIsDead) noexcept
