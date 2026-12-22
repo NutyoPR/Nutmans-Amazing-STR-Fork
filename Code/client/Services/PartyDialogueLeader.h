@@ -33,6 +33,8 @@ struct PartyDialogueLeader final : private PartyDialogueOverlay::Listener
     [[nodiscard]] bool OnTopicClicked(uint32_t aTopicIndex, uint32_t& aPlayIndex) noexcept;
     // False holds the skip back for the vote.
     [[nodiscard]] bool OnSkip() noexcept;
+    // Tab in the menu. False keeps the menu open: the party has to answer.
+    [[nodiscard]] bool OnCancel() noexcept;
     // From the GetActorValue condition hook: replaces the player's Speechcraft with the party's average while the game
     // checks dialogue conditions with others taking part. The real skill is never changed. Safe from any thread.
     void AdjustSpeechCheck(double& aValue) noexcept;
@@ -121,6 +123,8 @@ private:
     bool m_leaderHoldsSkip{false};
     // A topic of this turn was played; the turn stays closed until the next list of topics.
     bool m_turnClosed{false};
+    // The game hid the exit button with the last list of topics: its line wants one of these answers.
+    bool m_mustAnswer{false};
     // The held click needs the menu to accept another one (the leader may change their pick).
     bool m_allowClick{false};
     LeaderAction m_pendingAction{};

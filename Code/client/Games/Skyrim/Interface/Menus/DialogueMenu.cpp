@@ -25,6 +25,17 @@
 // object holding it) and calls the function found with that object as "this" (140d26750). That lookup is the one AS2
 // paths go through ("_root.a.b"); that it takes dotted paths is Scaleform's documented Invoke behaviour, not traced
 // further in the binary.
+//
+// Input reaches the movie as UI message 6 (kScaleformEvent): IMenu::ProcessMessage (14116ede0) passes the GFx event at
+// data + 0x10 to the movie's HandleEvent (vtable +0x168) and returns kHandled, any other message kPassOn. The events
+// come from a pool (141172b70) of { uint32 type, uint32 key code, ... }; KeyDown is 5 and KeyUp 6. Keyboard input is
+// turned into them by 14095fcd0, which sends the "Cancel" user event (UserEvents +0x130, named in 140d04050) as key
+// code 9, Tab, whatever key the control map binds to it. DialogueMenu.as closes on Tab (handleInput -> onCancelPress
+// -> StartHideMenu -> CloseMenu), or skips the line while no topics have been listed yet.
+//
+// ShowDialogueList's hideExitButton is MenuTopicManager +0x30 != 0 (1405efe90 -> 14098e4e0): the line that was just
+// said has its own answers (1405f04b0 lists that info's linked topics). It only hides the button: Tab still closes the
+// menu, and the game's CloseMenu (51511, 14092ac70) doesn't check either.
 namespace
 {
 // The args FxDelegate::Invoke gets. Slot 1 of the vtable hands out the values and their count; slot 0 of the values is
@@ -38,10 +49,26 @@ struct FxResponseArgsBase
 
 using TInvoke = void(void* apMovieView, const char* apMethod, FxResponseArgsBase& aArgs);
 using TMovieInvoke = bool(void* apMovieView, const char* apMethod, const GFxValue* apArgs, uint32_t aCount);
+using TProcessMessage = UI_MESSAGE_RESULTS(IMenu* apMenu, UIMessage& aMessage);
 
 TInvoke* RealInvoke = nullptr;
 FxDelegateHandler::CallbackFn* RealTopicClicked = nullptr;
 FxDelegateHandler::CallbackFn* RealSkipText = nullptr;
+TProcessMessage* RealProcessMessage = nullptr;
+
+// GFx event types and key code, see above.
+constexpr uint32_t kGfxKeyDown = 5;
+constexpr uint32_t kGfxKeyUp = 6;
+constexpr uint32_t kGfxKeyTab = 9;
+
+// What UI message 6 carries: BSUIScaleformData, the GFx event at +0x10.
+struct ScaleformMessageData
+{
+    void* vtable;
+    uint64_t unk08;
+    const uint32_t* pEvent;
+};
+static_assert(offsetof(ScaleformMessageData, pEvent) == 0x10);
 
 // Set while PlayTopic/PlaySkip call the real handlers, so the hooks let them through.
 thread_local bool t_bypass = false;
@@ -119,6 +146,15 @@ void HookSkipText(const FxDelegateArgs* apArgs)
     if (t_bypass || World::Get().GetPartyDialogueService().GetLeader().OnSkip())
         RealSkipText(apArgs);
 }
+
+UI_MESSAGE_RESULTS HookProcessMessage(IMenu* apMenu, UIMessage& aMessage)
+{
+    bool down = false;
+    if (GameDialogueMenu::IsCloseKey(aMessage, down) && down && !World::Get().GetPartyDialogueService().GetLeader().OnCancel())
+        return UI_MESSAGE_RESULTS::kHandled;
+
+    return RealProcessMessage(apMenu, aMessage);
+}
 } // namespace
 
 namespace GameDialogueMenu
@@ -127,6 +163,19 @@ bool IsOpen() noexcept
 {
     const UI* pUI = UI::Get();
     return pUI && pUI->GetMenuOpen(GetMenuName());
+}
+
+bool IsCloseKey(const UIMessage& acMessage, bool& aDown) noexcept
+{
+    if (acMessage.eType != UIMessage::kScaleformEvent || !acMessage.data)
+        return false;
+
+    const uint32_t* pEvent = static_cast<const ScaleformMessageData*>(acMessage.data)->pEvent;
+    if (!pEvent || (pEvent[0] != kGfxKeyDown && pEvent[0] != kGfxKeyUp))
+        return false;
+
+    aDown = pEvent[0] == kGfxKeyDown;
+    return pEvent[1] == kGfxKeyTab;
 }
 
 IMenu* Get() noexcept
@@ -212,12 +261,15 @@ static TiltedPhoques::Initializer s_dialogueMenuInit(
         POINTER_SKYRIMSE(TInvoke, s_invoke, 82640);
         POINTER_SKYRIMSE(FxDelegateHandler::CallbackFn, s_topicClicked, 51509);
         POINTER_SKYRIMSE(FxDelegateHandler::CallbackFn, s_skipText, 51508);
+        POINTER_SKYRIMSE(TProcessMessage, s_processMessage, 51506);
 
         RealInvoke = s_invoke.Get();
         RealTopicClicked = s_topicClicked.Get();
         RealSkipText = s_skipText.Get();
+        RealProcessMessage = s_processMessage.Get();
 
         TP_HOOK(&RealInvoke, HookInvoke);
         TP_HOOK(&RealTopicClicked, HookTopicClicked);
         TP_HOOK(&RealSkipText, HookSkipText);
+        TP_HOOK(&RealProcessMessage, HookProcessMessage);
     });

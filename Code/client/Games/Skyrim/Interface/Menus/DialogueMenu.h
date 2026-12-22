@@ -23,6 +23,8 @@ inline constexpr const char* kNotifyVoiceReady = "NotifyVoiceReady";         // 
 inline constexpr const char* kStartHideMenu = "StartHideMenu";               // (): fades out, then calls CloseMenu and FadeDone
 
 [[nodiscard]] bool IsOpen() noexcept;
+// Whether a UI message is Cancel (Tab), which closes the movie's menu, pressed (aDown) or released.
+[[nodiscard]] bool IsCloseKey(const UIMessage& acMessage, bool& aDown) noexcept;
 [[nodiscard]] IMenu* Get() noexcept;
 
 // Calls a method of a dialogue movie the way the game does. apArgs may be null when aCount is 0.
