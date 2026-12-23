@@ -18,6 +18,9 @@ struct ActorState : IMovementState
     static constexpr uint32_t kLifeStateMask = 0x1E00000;
     static constexpr uint32_t kEssentialDown = 7;
 
+    // 0 alive, 1 dying, 2 dead, 7 down (essential or protected), 8 bleedout
+    uint32_t GetLifeState() const noexcept { return (flags1 & kLifeStateMask) >> 21; }
+
     // An essential or protected actor at zero health.
     static bool IsEssentialDown(const uint32_t aFlags1) noexcept { return (aFlags1 & kLifeStateMask) == kEssentialDown << 21; }
     bool IsEssentialDown() const noexcept { return IsEssentialDown(flags1); }

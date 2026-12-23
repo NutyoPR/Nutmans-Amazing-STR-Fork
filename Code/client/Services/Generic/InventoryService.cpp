@@ -274,7 +274,7 @@ void InventoryService::OnNotifyInventoryChanges(const NotifyInventoryChanges& ac
 
         if (!pActor)
         {
-            spdlog::debug("Discarded an inventory update for actor {:X} because epoch {} is no longer current", acMessage.ServerId, acMessage.OwnershipEpoch);
+            spdlog::info("Discarded an inventory update for actor {:X} because epoch {} is no longer current", acMessage.ServerId, acMessage.OwnershipEpoch);
             return;
         }
 
@@ -297,13 +297,14 @@ void InventoryService::OnNotifyEquipmentChanges(const NotifyEquipmentChanges& ac
     const auto entity = OwnershipSystem::AcceptRemoteUpdate(m_world, acMessage.ServerId, acMessage.OwnershipEpoch);
     if (!entity)
     {
-        spdlog::debug("Discarded an equipment update for actor {:X} because epoch {} is no longer current", acMessage.ServerId, acMessage.OwnershipEpoch);
+        spdlog::info("Discarded an equipment update for actor {:X} because epoch {} is no longer current", acMessage.ServerId, acMessage.OwnershipEpoch);
         return;
     }
 
     // Equipping before the 3D loads would be undone by the spawn request's inventory
     if (auto* pWaitingFor3D = m_world.try_get<WaitingFor3D>(*entity))
     {
+        spdlog::info("Holding an equipment change for actor {:X} until its body loads", acMessage.ServerId);
         pWaitingFor3D->PendingEquipmentChanges.push_back(acMessage);
         return;
     }
@@ -343,6 +344,10 @@ void InventoryService::ApplyEquipmentChange(Actor* apActor, const NotifyEquipmen
     uint32_t slotId = 0;
     if (pEquipSlot == DefaultObjectManager::Get().rightEquipSlot)
         slotId = 1;
+
+    if (!apActor->GetExtension()->IsPlayer())
+        spdlog::info(
+            "Applying the owner's {} to actor {:X}, item: {:X}, count: {}, slot: {:X}", acMessage.Unequip ? "unequip" : "equip", apActor->formID, itemId, acMessage.Count, equipSlotId);
 
     auto* pEquipManager = EquipManager::Get();
 
@@ -403,7 +408,7 @@ void InventoryService::OnNotifyInventorySnapshot(const NotifyInventorySnapshot& 
     const auto entity = OwnershipSystem::AcceptRemoteUpdate(m_world, acMessage.ServerId, acMessage.OwnershipEpoch);
     if (!entity)
     {
-        spdlog::debug("Discarded an inventory snapshot for actor {:X} because epoch {} is no longer current", acMessage.ServerId, acMessage.OwnershipEpoch);
+        spdlog::info("Discarded an inventory snapshot for actor {:X} because epoch {} is no longer current", acMessage.ServerId, acMessage.OwnershipEpoch);
         return;
     }
 

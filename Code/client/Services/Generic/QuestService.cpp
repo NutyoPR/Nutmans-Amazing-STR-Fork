@@ -76,8 +76,62 @@ void QuestService::OnConnected(const ConnectedEvent&) noexcept
     */
 }
 
+namespace
+{
+constexpr auto kEventLogPeriod = std::chrono::seconds(30);
+constexpr uint32_t kMaxLoggedEvents = 20;
+constexpr uint32_t kMaxLoggedFloodEvents = 1;
+} // namespace
+
+bool QuestService::ShouldLogEvent(const uint32_t aFormId) noexcept
+{
+    std::scoped_lock _(m_eventLogLock);
+
+    EventLog& log = m_eventLogs[aFormId];
+    if (log.Since == std::chrono::steady_clock::time_point{})
+        log.Since = std::chrono::steady_clock::now();
+
+    if (log.Logged < (log.IsFlooding ? kMaxLoggedFloodEvents : kMaxLoggedEvents))
+    {
+        ++log.Logged;
+        return true;
+    }
+
+    ++log.Skipped;
+    return false;
+}
+
+void QuestService::LogSkippedEvents() noexcept
+{
+    std::scoped_lock _(m_eventLogLock);
+
+    const auto cNow = std::chrono::steady_clock::now();
+    for (auto it = m_eventLogs.begin(); it != m_eventLogs.end();)
+    {
+        EventLog& log = it.value();
+        if (cNow - log.Since < kEventLogPeriod)
+        {
+            ++it;
+            continue;
+        }
+
+        if (log.Skipped == 0)
+        {
+            it = m_eventLogs.erase(it);
+            continue;
+        }
+
+        spdlog::info(
+            "Quest {:X}: {} more events in {} s left out of the log", it->first, log.Skipped, std::chrono::duration_cast<std::chrono::seconds>(cNow - log.Since).count());
+        log = EventLog{cNow, 0, 0, true};
+        ++it;
+    }
+}
+
 void QuestService::OnUpdate(const UpdateEvent&) noexcept
 {
+    LogSkippedEvents();
+
     if (m_heldStages.empty())
         return;
 
@@ -124,14 +178,16 @@ BSTEventResult QuestService::OnEvent(const TESQuestStartStopEvent* apEvent, cons
         return BSTEventResult::kOk;
     }
 
-    spdlog::info("Quest start/stop event: {:X}", apEvent->formId);
+    const bool cLog = ShouldLogEvent(apEvent->formId);
+    if (cLog)
+        spdlog::info("Quest {} event: {:X}", apEvent->started ? "start" : "stop", apEvent->formId);
 
     if (TESQuest* pQuest = Cast<TESQuest>(TESForm::GetById(apEvent->formId)))
     {
         if (IsNonSyncableQuest(pQuest))
             return BSTEventResult::kOk;
      
-        if (pQuest->type == TESQuest::Type::None || pQuest->type == TESQuest::Type::Miscellaneous)
+        if (cLog && (pQuest->type == TESQuest::Type::None || pQuest->type == TESQuest::Type::Miscellaneous))
         {
             // Perhaps redundant, but necessary. We need the logging and
             // the lambda coming up is queued and runs later
@@ -178,7 +234,9 @@ BSTEventResult QuestService::OnEvent(const TESQuestStageEvent* apEvent, const Ev
         return BSTEventResult::kOk;
     }
 
-    spdlog::info("Quest stage event: {:X}, stage: {}", apEvent->formId, apEvent->stageId);
+    const bool cLog = ShouldLogEvent(apEvent->formId);
+    if (cLog)
+        spdlog::info("Quest stage event: {:X}, stage: {}", apEvent->formId, apEvent->stageId);
 
     // there is no reason to even fetch the quest object, since the event provides everything already....
     if (TESQuest* pQuest = Cast<TESQuest>(TESForm::GetById(apEvent->formId)))
@@ -186,7 +244,7 @@ BSTEventResult QuestService::OnEvent(const TESQuestStageEvent* apEvent, const Ev
         if (IsNonSyncableQuest(pQuest))
             return BSTEventResult::kOk;
 
-        if (pQuest->type == TESQuest::Type::None || pQuest->type == TESQuest::Type::Miscellaneous)
+        if (cLog && (pQuest->type == TESQuest::Type::None || pQuest->type == TESQuest::Type::Miscellaneous))
         {
             // Perhaps redundant, but necessary. We need the logging and
             // the lambda coming up is queued and runs later

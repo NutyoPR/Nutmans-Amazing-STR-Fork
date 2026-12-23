@@ -380,12 +380,14 @@ const AnimationGraphDescriptor* BehaviorVar::Patch(BSAnimationGraphManager* apMa
     // Get all animation variables for this actor, then create a acReverseMap to go from strings to animation enum.
     auto pDumpVar = apManager->DumpAnimationVariables(false);
     TiltedPhoques::Map<TiltedPhoques::String, uint32_t> reverseMap;
-    spdlog::info("Known behavior variables for formID {:x}:", hexFormID);
+    // On one line: hundreds of them, for every modded behavior, bury the rest of the log.
+    std::string variables;
     for (auto& item : pDumpVar)
     {
-        spdlog::info("    {}:{}", item.first, item.second);
+        variables += spdlog::fmt_lib::format(" {}:{}", item.first, item.second);
         reverseMap.insert({item.second, item.first});
     }
+    spdlog::info("Known behavior variables for formID {:x}:{}", hexFormID, variables);
 
     // See if these animation variables include a signature for one of the replacers.
     // Since some of the original behaviors don't have a single variable name that is completely
@@ -740,15 +742,16 @@ void BehaviorVar::Init()
                 spdlog::warn(__FUNCTION__ ": some creatures have ambiguous signatures. This is expected for now,\n"
                                           "    but a modder must create a unique signature in their mod.");
 
-            spdlog::warn(__FUNCTION__ ": {} signature {} matches:", signature.creatureName, signature.signatureVar);
+            std::string names;
             for (auto hash : matches)
             {
                 auto iter = std::find(behaviorPool.begin(), behaviorPool.end(), hash);
                 if (iter < behaviorPool.end())
-                    spdlog::warn("    {}", std::find(behaviorPool.begin(), behaviorPool.end(), hash)->creatureName);
+                    names += spdlog::fmt_lib::format(" {}", iter->creatureName);
                 else
                     spdlog::warn("    {}: unable to find creature name for this hash, likely typo in SkyrimTogetherReborn tree", hash);
             }
+            spdlog::warn(__FUNCTION__ ": {} signature {} matches:{}", signature.creatureName, signature.signatureVar, names);
             break;
         }
     }
