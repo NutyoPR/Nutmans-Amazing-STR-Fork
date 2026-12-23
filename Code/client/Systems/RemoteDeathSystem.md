@@ -30,6 +30,9 @@ Checked in Ghidra, Skyrim 1.7.104 (life state: bits 21-24 of actor+0xC8):
 
 - KillImpl (37896, 0x1406A9E50) asks 0x140674030, which reads bits 18 (essential) and 19 (protected, unless the player is
   the killer) of actor+0x204. When the actor may not die, KillImpl puts it in life state 7 (down) instead.
+- Before asking, KillImpl calls 0x140673F30 (37227), which sets both bits again from the actor's base (or its leveled base)
+  and its quest aliases. Clearing them before the kill does nothing, so `KillMortal` hooks that function and clears them
+  after it.
 - KillImpl returns at once for an actor in life state 7: it calls vtable +0x4C8 (0x1406879A0) with 0, which counts 7 as
   dead. The script kill (0x140A0E5A0) sets life state 0 first, and so does `Kill`.
 - The life state setter (37612, 0x140693200) turns 1 (dying) and 2 (dead) into 7 while bit 18 is set. That's why the
