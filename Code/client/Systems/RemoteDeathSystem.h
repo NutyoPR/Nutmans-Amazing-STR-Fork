@@ -17,9 +17,12 @@ inline bool CanKill(Actor* apActor) noexcept
 // end that on the owner's client only. The flags stay off: the engine turns a dying essential actor back into a downed one.
 inline void Kill(Actor* apActor) noexcept
 {
-    if (apActor->GoesDown())
-        spdlog::info("NPC {:X} is essential or protected here but has to die", apActor->formID);
+    const bool cGoesDown = apActor->GoesDown();
+    const uint32_t cLifeState = apActor->actorState.GetLifeState();
     apActor->KillMortal();
+    spdlog::info(
+        "Killed NPC {:X} to follow its owner: life state {} -> {}, dead now: {}, was essential or protected: {}", apActor->formID, cLifeState, apActor->actorState.GetLifeState(),
+        apActor->IsDead(), cGoesDown);
 }
 
 // Follows the owner's health down and up again. The life state alone does it: KillImpl would play the death action first.

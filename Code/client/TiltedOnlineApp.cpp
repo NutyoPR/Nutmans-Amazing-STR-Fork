@@ -81,7 +81,7 @@ std::shared_ptr<spdlog::sinks::rotating_file_sink_mt> CreateClientLogSink(const 
             filename = fmt::format("tp_client_instance_{}.log", instance);
         break;
     }
-    return std::make_shared<spdlog::sinks::rotating_file_sink_mt>(acLogPath / filename, 1048576 * 5, 3);
+    return std::make_shared<spdlog::sinks::rotating_file_sink_mt>(acLogPath / filename, 1048576 * 10, 5);
 }
 }
 
@@ -102,6 +102,9 @@ TiltedOnlineApp::TiltedOnlineApp()
     logger->set_pattern("%^[%Y-%m-%d %H:%M:%S.%e] [%l] [tid %t] %$ %v");
     spdlog::flush_every(std::chrono::seconds(1));
     set_default_logger(logger);
+
+    // The file goes on from the last launch, so mark where this one starts and which build it is.
+    spdlog::info("==== Skyrim Together started, build " BUILD_BRANCH "@" BUILD_COMMIT " ====");
 }
 
 TiltedOnlineApp::~TiltedOnlineApp() = default;

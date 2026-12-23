@@ -75,10 +75,25 @@ private:
     // applied anymore.
     HeldStages* GetHeldStages(uint32_t aQuestFormId, TESQuest* apQuest) noexcept;
     void NotifyOverlayOfQuestUpdate(uint32_t aFormId) noexcept;
+    // Whether to log a quest's event. One that restarts nonstop (Enderal's chatting NPCs, several times a second) fills
+    // the log in minutes, so past a limit its events are only counted. Quest events can come from any thread.
+    bool ShouldLogEvent(uint32_t aFormId) noexcept;
+    void LogSkippedEvents() noexcept;
 
     World& m_world;
     // Keyed by quest form ID
     Map<uint32_t, HeldStages> m_heldStages{};
+
+    struct EventLog
+    {
+        std::chrono::steady_clock::time_point Since{};
+        uint32_t Logged{0};
+        uint32_t Skipped{0};
+        bool IsFlooding{false};
+    };
+    std::mutex m_eventLogLock;
+    // Keyed by quest form ID
+    Map<uint32_t, EventLog> m_eventLogs{};
 
     entt::scoped_connection m_joinedConnection;
     entt::scoped_connection m_updateConnection;

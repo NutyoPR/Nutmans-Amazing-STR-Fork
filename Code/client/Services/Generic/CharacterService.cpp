@@ -1142,7 +1142,7 @@ void CharacterService::OnOwnershipTransfer(const NotifyOwnershipTransfer& acMess
 
         // LocalComponent is installed only after canonical reconciliation is complete.
         pActor->GetExtension()->SetRemote(false);
-        spdlog::info("Gained ownership of actor {:X} at epoch {}", acMessage.ServerId, acMessage.OwnershipEpoch);
+        spdlog::info("Gained ownership of actor {:X} at epoch {}, form id: {:X}", acMessage.ServerId, acMessage.OwnershipEpoch, pActor->formID);
         return;
     }
 
@@ -1173,7 +1173,8 @@ void CharacterService::OnOwnershipTransfer(const NotifyOwnershipTransfer& acMess
     if (pActor)
         ApplyLeveledNpcPick(pActor, acMessage.LeveledNpcPickId);
 
-    spdlog::info("Actor {:X} is now owned by player {:X} at epoch {}", acMessage.ServerId, acMessage.OwnerPlayerId, acMessage.OwnershipEpoch);
+    spdlog::info(
+        "Actor {:X} is now owned by player {:X} at epoch {}, form id: {:X}", acMessage.ServerId, acMessage.OwnerPlayerId, acMessage.OwnershipEpoch, pActor ? pActor->formID : 0);
 
     // The leader owns every actor it has loaded. It gets here when an actor went to someone else while the leader wasn't
     // ready for it, or when a stale claim was answered with the current owner. Without 3D the grant would only be declined.
@@ -2754,6 +2755,14 @@ void CharacterService::RunRemoteUpdates() noexcept
             spdlog::info(
                 "Remote NPC {:X} {} (health {:.1f}, goes down: {}, owner has it dead: {})", pActor->formID, remoteComponent.WasBleedingOut ? "went into bleedout" : "left bleedout",
                 pActor->GetActorValue(ActorValueInfo::kHealth), pActor->GoesDown(), remoteComponent.IsDead);
+        }
+
+        if (pActor && !pActor->GetExtension()->IsPlayer() && pActor->IsDead() != remoteComponent.WasDead)
+        {
+            remoteComponent.WasDead = !remoteComponent.WasDead;
+            spdlog::info(
+                "Remote NPC {:X} is {} here (life state {}, owner has it dead: {})", pActor->formID, remoteComponent.WasDead ? "dead" : "alive again",
+                pActor->actorState.GetLifeState(), remoteComponent.IsDead);
         }
 
         if (!cDeadNpc || !remoteComponent.IsDead)

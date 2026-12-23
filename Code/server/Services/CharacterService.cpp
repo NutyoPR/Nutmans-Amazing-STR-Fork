@@ -1143,7 +1143,7 @@ bool CharacterService::TransferOwnership(Player* apPlayer, const entt::entity aE
     if (pOldOwner)
         pOldOwner->Send(notify);
 
-    spdlog::debug(
+    spdlog::info(
         "Transferred ownership of actor {:X} from player {:X} to player {:X} for {} (epoch {} to {})",
         notify.ServerId, oldOwnerId, notify.OwnerPlayerId, pReasonName, oldEpoch, newEpoch);
 
