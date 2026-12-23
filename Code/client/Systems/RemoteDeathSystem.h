@@ -18,14 +18,8 @@ inline bool CanKill(Actor* apActor) noexcept
 inline void Kill(Actor* apActor) noexcept
 {
     if (apActor->GoesDown())
-    {
-        spdlog::info("NPC {:X} is essential or protected here but has to die, it can now", apActor->formID);
-        apActor->SetMortal();
-    }
-    // KillImpl does nothing to an actor that is down. The game's own script kill gets it up first too.
-    if (apActor->actorState.IsEssentialDown())
-        apActor->SetLifeState(0);
-    apActor->Kill();
+        spdlog::info("NPC {:X} is essential or protected here but has to die", apActor->formID);
+    apActor->KillMortal();
 }
 
 // Follows the owner's health down and up again. The life state alone does it: KillImpl would play the death action first.

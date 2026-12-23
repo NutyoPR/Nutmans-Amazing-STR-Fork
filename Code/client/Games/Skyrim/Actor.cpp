@@ -962,6 +962,31 @@ bool Actor::IsDragon() const noexcept
     return BehaviorVar::IsDragon(pExtension->GraphDescriptorHash);
 }
 
+TP_THIS_FUNCTION(TUpdateEssentialFlags, void, Actor);
+static TUpdateEssentialFlags* RealUpdateEssentialFlags = nullptr;
+
+// The actor KillMortal is killing
+static thread_local Actor* s_pMortalKill = nullptr;
+
+// Sets the actor's essential and protected flags again from its base and its quest aliases. KillImpl does this first.
+void TP_MAKE_THISCALL(HookUpdateEssentialFlags, Actor)
+{
+    TiltedPhoques::ThisCall(RealUpdateEssentialFlags, apThis);
+    if (apThis == s_pMortalKill)
+        apThis->SetMortal();
+}
+
+void Actor::KillMortal() noexcept
+{
+    // KillImpl does nothing to an actor that is down. The game's own script kill gets it up first too.
+    if (actorState.IsEssentialDown())
+        SetLifeState(0);
+
+    s_pMortalKill = this;
+    Kill();
+    s_pMortalKill = nullptr;
+}
+
 void Actor::Kill() noexcept
 {
     // Never kill players
@@ -1866,6 +1891,7 @@ static TiltedPhoques::Initializer s_actorHooks(
         POINTER_SKYRIMSE(TSpeakSoundFunction, s_speakSoundFunction, 37542);
         POINTER_SKYRIMSE(TAddDeathItems, addDeathItems, 37198);
         POINTER_SKYRIMSE(TIsFleeing, isFleeing, 37577);
+        POINTER_SKYRIMSE(TUpdateEssentialFlags, s_updateEssentialFlags, 37227);
         POINTER_SKYRIMSE(TProcessTracking, s_processTracking, 38009);
 
         RealActorProcess = s_actorProcess.Get();
@@ -1903,6 +1929,7 @@ static TiltedPhoques::Initializer s_actorHooks(
         RealSpeakSoundFunction = s_speakSoundFunction.Get();
         RealAddDeathItems = addDeathItems.Get();
         RealIsFleeing = isFleeing.Get();
+        RealUpdateEssentialFlags = s_updateEssentialFlags.Get();
         RealProcessTracking = s_processTracking.Get();
 
         TP_HOOK(&RealActorProcess, HookActorProcess);
@@ -1937,4 +1964,5 @@ static TiltedPhoques::Initializer s_actorHooks(
         TP_HOOK(&RealSpeakSoundFunction, HookSpeakSoundFunction);
         TP_HOOK(&RealAddDeathItems, HookAddDeathItems);
         TP_HOOK(&RealIsFleeing, HookIsFleeing);
+        TP_HOOK(&RealUpdateEssentialFlags, HookUpdateEssentialFlags);
     });
