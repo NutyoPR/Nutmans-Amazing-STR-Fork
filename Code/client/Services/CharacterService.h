@@ -134,6 +134,7 @@ private:
     static bool IsAbsorbedDragonToClean(Actor* apActor) noexcept;
     void RunAbsorbedDragonCleanups() noexcept;
 
+    void AssignMovementRates(double aNow) const noexcept;
     void RunLocalUpdates() const noexcept;
     void RunRemoteUpdates() noexcept;
     void RunFactionsUpdates() const noexcept;

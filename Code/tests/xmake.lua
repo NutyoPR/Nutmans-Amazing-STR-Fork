@@ -9,6 +9,7 @@ target("TPTests")
     add_files("../common/DateTime.cpp")
     -- Has no game dependencies, so the client's remote playback timing can be tested here
     add_files("../client/Systems/PlaybackClock.cpp")
+    add_files("../client/Systems/MovementRate.cpp")
     add_files("../client/Systems/ObjectSystem.cpp")
     -- Voice chat's noise gate, falloff and jitter buffer, also game independent
     add_files("../client/Systems/VoiceDsp.cpp")

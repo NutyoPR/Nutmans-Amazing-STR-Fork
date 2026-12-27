@@ -203,6 +203,23 @@ TEST_CASE("Playback clock", "[client.playback_clock]")
         REQUIRE(result.MaxDelay < Simulate({}).MaxDelay + 10.0);
     }
 
+    SECTION("At 60 snapshots per second actors are shown fresher, and dropping to 10 stays smooth")
+    {
+        NetworkConditions fast;
+        fast.SnapshotInterval = 14.0;
+        const auto cFast = Simulate(fast);
+        REQUIRE(cFast.IsAlwaysSmooth);
+        REQUIRE(cFast.StarvedFrames == 0);
+        REQUIRE(cFast.MeanDelay < Simulate({}).MeanDelay - 10.0);
+
+        fast.SlowdownTime = 5000.0;
+        fast.SlowSnapshotInterval = 90.0;
+        const auto cSlowdown = Simulate(fast);
+        REQUIRE(cSlowdown.IsAlwaysSmooth);
+        // About a second of the actor moving on its own until playback has slowed down
+        REQUIRE(cSlowdown.StarvedFrames < 90);
+    }
+
     SECTION("A long frame does not carry a catch-up past where playback should be")
     {
         // Playback starts with a conservative delay and speeds up a little once the second snapshot shows it can do with less

@@ -80,6 +80,9 @@
 #include <Messages/NotifySubtitle.h>
 #include <Messages/NotifyActorTeleport.h>
 
+#include <array>
+#include <limits>
+
 #include <World.h>
 #include <Games/TES.h>
 #include <AI/AIProcess.h>
@@ -2620,25 +2623,96 @@ void CharacterService::ProcessLeveledConforms() noexcept
     }
 }
 
+static bool HasMovedSinceAssigned(const Actor* apActor, const LocalAnimationComponent& acComponent) noexcept
+{
+    const glm::vec3 cPosition{apActor->position.x, apActor->position.y, apActor->position.z};
+    return glm::distance(cPosition, acComponent.AssignedPosition) > 1.f || std::abs(apActor->rotation.z - acComponent.AssignedYaw) > 0.01f;
+}
+
+void CharacterService::AssignMovementRates(const double aNow) const noexcept
+{
+    constexpr double cAssignDelay = 1000.0;
+    // Data waiting this long to go out means the connection can't keep up
+    constexpr SteamNetworkingMicroseconds cMaxQueueTime = 50'000;
+    constexpr double cCongestionTime = 5000.0;
+    constexpr double cLogDelay = 10000.0;
+
+    static double s_lastAssign = 0.0;
+    if (aNow - s_lastAssign < cAssignDelay)
+        return;
+    s_lastAssign = aNow;
+
+    Vector<glm::vec3> otherPlayers;
+    auto playerView = m_world.view<PlayerComponent, RemoteComponent, FormIdComponent>();
+    for (auto entity : playerView)
+    {
+        if (const auto* pPlayer = Cast<Actor>(TESForm::GetById(playerView.get<FormIdComponent>(entity).Id)))
+            otherPlayers.push_back({pPlayer->position.x, pPlayer->position.y, pPlayer->position.z});
+    }
+
+    std::vector<MovementRate::Candidate> candidates;
+    auto view = m_world.view<LocalComponent, LocalAnimationComponent, FormIdComponent>();
+    for (auto entity : view)
+    {
+        auto* pActor = Cast<Actor>(TESForm::GetById(view.get<FormIdComponent>(entity).Id));
+        if (!pActor)
+            continue;
+
+        auto& component = view.get<LocalAnimationComponent>(entity);
+        const glm::vec3 cPosition{pActor->position.x, pActor->position.y, pActor->position.z};
+
+        MovementRate::Candidate candidate;
+        candidate.pState = &component.Movement;
+        candidate.Distance = std::numeric_limits<float>::max();
+        for (const auto& otherPosition : otherPlayers)
+            candidate.Distance = std::min(candidate.Distance, glm::distance(cPosition, otherPosition));
+        candidate.IsPlayer = pActor == PlayerCharacter::Get() || pActor->IsMount();
+        candidate.IsInCombat = pActor->IsInCombat();
+        candidate.IsInScene = pActor->GetCurrentScene() != nullptr;
+        candidate.IsMoving = HasMovedSinceAssigned(pActor, component);
+        candidate.IsDead = pActor->IsDead();
+        candidates.push_back(candidate);
+
+        component.AssignedPosition = cPosition;
+        component.AssignedYaw = pActor->rotation.z;
+    }
+
+    static double s_congestedUntil = 0.0;
+    const auto cStatus = m_transport.GetConnectionStatus();
+    if (cStatus.m_usecQueueTime > cMaxQueueTime)
+    {
+        if (aNow >= s_congestedUntil)
+            spdlog::warn("The connection can't keep up ({} ms queued, {} bytes/s), lowering the movement rates", cStatus.m_usecQueueTime / 1000, cStatus.m_nSendRateBytesPerSecond);
+        s_congestedUntil = aNow + cCongestionTime;
+    }
+
+    MovementRate::Assign(candidates, otherPlayers.size(), aNow < s_congestedUntil, aNow);
+
+    std::array<size_t, 3> counts{};
+    for (const auto& candidate : candidates)
+    {
+        const double cInterval = std::min(candidate.pState->Interval, MovementRate::GetMinimumRateInterval(candidate.IsPlayer, candidate.IsInCombat));
+        ++counts[cInterval <= MovementRate::cFullInterval ? 0 : cInterval <= MovementRate::cHalfInterval ? 1 : 2];
+    }
+
+    static std::array<size_t, 3> s_loggedCounts{};
+    static double s_lastLog = 0.0;
+    if (counts != s_loggedCounts && aNow - s_lastLog >= cLogDelay)
+    {
+        s_loggedCounts = counts;
+        s_lastLog = aNow;
+        spdlog::info("Movement rates: {} actors at 60, {} at 30, {} at 10 per second, {} other players nearby", counts[0], counts[1], counts[2], otherPlayers.size());
+    }
+}
+
 void CharacterService::RunLocalUpdates() const noexcept
 {
-    // Remote clients show actors about one snapshot interval late, so players, mounts and actors in combat get every snapshot
-    // and the rest every few. Assumes 60+ fps: 30ms keeps 60 fps gaps at two frames, with 33ms most were three (~25 Hz).
-    constexpr auto cDelayBetweenSnapshots = 30ms;
-    constexpr uint32_t cLowPrioritySnapshotDivider = 3;
     // Movement is unreliable, keeping each message around a single packet (~120 bytes per humanoid) means a lost packet
     // only drops a few actors
     constexpr size_t cMaxActorsPerMovementMessage = 8;
 
-    static std::chrono::steady_clock::time_point lastSnapshotTimePoint;
-    static uint32_t snapshotCount = 0;
-
-    const auto now = std::chrono::steady_clock::now();
-    if (now - lastSnapshotTimePoint < cDelayBetweenSnapshots)
-        return;
-
-    lastSnapshotTimePoint = now;
-    const bool cIsFullSnapshot = ++snapshotCount % cLowPrioritySnapshotDivider == 0;
+    const double cNow = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
+    AssignMovementRates(cNow);
 
     RequestActionEvents actionsMessage;
 
@@ -2658,12 +2732,15 @@ void CharacterService::RunLocalUpdates() const noexcept
         if (!pActor)
             continue;
 
-        // Remote clients play actions on the same timeline as movement, by the time playback reaches an action it waits
-        // for the snapshot after it anyway, so sending actions along with that snapshot doesn't delay them
+        // Remote clients play actions on the same timeline as movement and show it a little late, so an action sent right
+        // away is there in time
         AnimationSystem::SerializeActions(actionsMessage, localComponent, animationComponent);
 
-        if (!cIsFullSnapshot && pActor != pPlayer && !pActor->IsMount() && !pActor->IsInCombat())
+        // Remote clients show actors about one snapshot interval late, see MovementRate for who is sent how often
+        auto& rate = animationComponent.Movement;
+        if (!MovementRate::IsDue(rate, MovementRate::GetMinimumRateInterval(pActor == pPlayer || pActor->IsMount(), pActor->IsInCombat()), HasMovedSinceAssigned(pActor, animationComponent), cNow))
             continue;
+        rate.LastSent = cNow;
 
         if (movementMessage.Updates.size() == cMaxActorsPerMovementMessage)
         {
