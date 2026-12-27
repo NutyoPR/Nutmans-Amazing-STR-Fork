@@ -120,6 +120,13 @@ private:
      * within a quarter second for everyone nearby, party or not.
      */
     void RunPlayerHealthUpdates() noexcept;
+    /**
+     * @brief Sends the health of a local NPC as soon as it goes down or gets up.
+     *
+     * Its copies go down and get up with that health. With the other actor values it arrives up to a second after the
+     * animations, and scripts that react to the bleedout start that much later.
+     */
+    void RunDownedHealthUpdates() noexcept;
 
     /**
      * @brief Checks and broadcasts actor values.

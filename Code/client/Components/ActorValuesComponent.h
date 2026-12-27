@@ -9,4 +9,6 @@
 struct ActorValuesComponent
 {
     ActorValues CurrentActorValues{};
+    // Whether the NPC was down (essential or protected, at zero health) when its health was last sent for that.
+    bool WasDown{false};
 };

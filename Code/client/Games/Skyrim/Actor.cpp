@@ -972,7 +972,9 @@ static thread_local Actor* s_pMortalKill = nullptr;
 void TP_MAKE_THISCALL(HookUpdateEssentialFlags, Actor)
 {
     TiltedPhoques::ThisCall(RealUpdateEssentialFlags, apThis);
-    if (apThis == s_pMortalKill)
+    // Not on a dying or dead NPC either: the engine turns those back into downed ones while they're essential.
+    const uint32_t cLifeState = apThis->actorState.GetLifeState();
+    if (apThis == s_pMortalKill || ((cLifeState == 1 || cLifeState == 2) && !apThis->GetExtension()->IsPlayer()))
         apThis->SetMortal();
 }
 
