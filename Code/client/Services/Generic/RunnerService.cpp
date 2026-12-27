@@ -11,10 +11,20 @@ RunnerService::RunnerService(entt::dispatcher& aDispatcher) noexcept
 
 void RunnerService::Queue(std::function<void()> aFunctor) noexcept
 {
-    m_runner.Add(std::move(aFunctor));
+    std::scoped_lock _{m_lock};
+    m_tasks.push_back(std::move(aFunctor));
 }
 
 void RunnerService::OnUpdate(const UpdateEvent& acUpdateEvent) noexcept
 {
-    m_runner.Drain();
+    // The tasks run without the lock: they call into the game, whose hooks queue more on this same thread. An NPC that
+    // starts talking from a task does.
+    Vector<std::function<void()>> tasks;
+    {
+        std::scoped_lock _{m_lock};
+        tasks.swap(m_tasks);
+    }
+
+    for (auto& task : tasks)
+        task();
 }

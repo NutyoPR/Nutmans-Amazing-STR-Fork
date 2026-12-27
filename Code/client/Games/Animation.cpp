@@ -78,6 +78,9 @@ uint8_t TP_MAKE_THISCALL(HookPerformAction, ActorMediator, TESActionData* apActi
 
         pActor->SaveAnimationVariables(action.Variables);
 
+        // The game only asks whether the actor could play the action. A yes changes the flag during the call.
+        const bool cIsQuestion = apAction->someFlag == BGSActionData::kTransitionNoAnimation;
+
         const auto res = TiltedPhoques::ThisCall(RealPerformAction, apThis, apAction);
 
         if (g_forceAnimation)
@@ -95,9 +98,17 @@ uint8_t TP_MAKE_THISCALL(HookPerformAction, ActorMediator, TESActionData* apActi
         if (apAction->someFlag == 1 || g_forceAnimation)
             return res;
 
+        // KillImpl asks this first, also for an essential or protected NPC that only goes down. Sent as an action, it
+        // ragdolls the NPC's copies.
+        if (cIsQuestion && !pExtension->IsPlayer() && IsDeathAction(apAction->action))
+            return res;
+
         action.EventName = apAction->eventName.AsAscii();
         action.TargetEventName = apAction->targetEventName.AsAscii();
         action.IdleId = apAction->idleForm ? apAction->idleForm->formID : 0;
+
+        if (action.EventName.starts_with("pa_"))
+            spdlog::info("Paired animation {} of local actor {:X} with {:X}, accepted: {}", action.EventName.c_str(), action.ActorId, action.TargetId, res);
 
         // Save for later
         if (res)

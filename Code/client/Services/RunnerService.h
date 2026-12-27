@@ -1,6 +1,7 @@
 #pragma once
 
-#include <TiltedCore/TaskQueue.hpp>
+#include <functional>
+#include <mutex>
 
 struct UpdateEvent;
 
@@ -24,15 +25,18 @@ struct RunnerService
      */
     template <class T> void Trigger(T acEvent)
     {
-        m_runner.Add([event = std::move(acEvent), this]() { m_dispatcher.trigger(std::move(event)); });
+        Queue([event = std::move(acEvent), this]() { m_dispatcher.trigger(std::move(event)); });
     }
 
     /**
-     * @brief Queues a lambda for OnUpdate() to execute.
+     * @brief Queues a lambda for OnUpdate() to execute, from any thread.
+     *
+     * A lambda queued by one that OnUpdate() is running executes on the next frame.
      */
     void Queue(std::function<void()> aFunctor) noexcept;
 
 private:
     entt::dispatcher& m_dispatcher;
-    TiltedPhoques::TaskQueue m_runner;
+    std::mutex m_lock;
+    Vector<std::function<void()>> m_tasks;
 };

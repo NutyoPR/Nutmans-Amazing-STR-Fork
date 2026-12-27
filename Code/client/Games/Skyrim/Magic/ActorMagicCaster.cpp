@@ -14,6 +14,13 @@ TP_THIS_FUNCTION(TInterruptCast, void, ActorMagicCaster, bool);
 static TSpellCast* RealSpellCast = nullptr;
 static TInterruptCast* RealInterruptCast = nullptr;
 
+void ActorMagicCaster::StopWeaponEnchantment() noexcept
+{
+    TP_THIS_FUNCTION(TStopWeaponEnchantment, void, ActorMagicCaster);
+    POINTER_SKYRIMSE(TStopWeaponEnchantment, s_stopWeaponEnchantment, 34155);
+    TiltedPhoques::ThisCall(s_stopWeaponEnchantment, this);
+}
+
 void TP_MAKE_THISCALL(HookSpellCast, ActorMagicCaster, bool abSuccess, int32_t auiTargetCount, MagicItem* apSpell)
 {
     spdlog::debug("HookSpellCast, abSuccess: {}, auiTargetCount: {}, apSpell: {:X}", abSuccess, auiTargetCount, (uint64_t)apSpell);

@@ -107,6 +107,7 @@ void ActorValueService::OnUpdate(const UpdateEvent& acEvent) noexcept
 {
     RunSmallHealthUpdates();
     RunPlayerHealthUpdates();
+    RunDownedHealthUpdates();
     RunDeathStateUpdates();
     RunActorValuesUpdates();
 }
@@ -285,6 +286,35 @@ void ActorValueService::RunPlayerHealthUpdates() noexcept
         request.Values.insert({ActorValueInfo::kHealth, cHealth});
         m_transport.Send(request);
         return;
+    }
+}
+
+void ActorValueService::RunDownedHealthUpdates() noexcept
+{
+    if (!m_transport.IsConnected())
+        return;
+
+    auto view = m_world.view<FormIdComponent, LocalComponent, ActorValuesComponent>();
+    for (auto entity : view)
+    {
+        Actor* const pActor = Cast<Actor>(TESForm::GetById(view.get<FormIdComponent>(entity).Id));
+        auto& actorValuesComponent = view.get<ActorValuesComponent>(entity);
+        if (!pActor || pActor->actorState.IsEssentialDown() == actorValuesComponent.WasDown || pActor->GetExtension()->IsPlayer())
+            continue;
+
+        actorValuesComponent.WasDown = !actorValuesComponent.WasDown;
+
+        // Also keeps BroadcastActorValues() from sending the same value again.
+        const float cHealth = pActor->GetActorValue(ActorValueInfo::kHealth);
+        actorValuesComponent.CurrentActorValues.ActorValuesList[ActorValueInfo::kHealth] = cHealth;
+
+        const auto& localComponent = view.get<LocalComponent>(entity);
+        RequestActorValueChanges request;
+        request.Id = localComponent.Id;
+        request.OwnershipEpoch = localComponent.OwnershipEpoch;
+        request.Values.insert({ActorValueInfo::kHealth, cHealth});
+        m_transport.Send(request);
+        spdlog::info("Local NPC {:X} {}, sending its health {:.1f}", pActor->formID, actorValuesComponent.WasDown ? "went down" : "got up", cHealth);
     }
 }
 
