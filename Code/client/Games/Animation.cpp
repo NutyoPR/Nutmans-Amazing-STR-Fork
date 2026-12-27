@@ -63,7 +63,8 @@ uint8_t TP_MAKE_THISCALL(HookPerformAction, ActorMediator, TESActionData* apActi
 
         pActor->SaveAnimationVariables(action.Variables);
 
-        // The game only asks whether the actor could play the action. A yes changes the flag during the call.
+        // The game only asks whether the actor could play the action. A yes changes the flag during the call, but nothing
+        // plays (38949), the game performs the action afterwards.
         const bool cIsQuestion = apAction->someFlag == BGSActionData::kTransitionNoAnimation;
 
         const auto res = TiltedPhoques::ThisCall(RealPerformAction, apThis, apAction);
@@ -79,13 +80,9 @@ uint8_t TP_MAKE_THISCALL(HookPerformAction, ActorMediator, TESActionData* apActi
         if (!res && apAction->action && apAction->action->formID == kActionActivateId && !g_forceAnimation && (pActor->IsMount() || IsMountRef(*apAction->target)))
             return res;
 
-        // This is a weird case where it gets spammed and doesn't do much, not sure if it still needs to be sent over the network
-        if (apAction->someFlag == 1 || g_forceAnimation)
-            return res;
-
-        // KillImpl asks this first, also for an essential or protected NPC that only goes down. Sent as an action, it
-        // ragdolls the NPC's copies.
-        if (cIsQuestion && !pExtension->IsPlayer() && IsDeathAction(apAction->action))
+        // A copy would perform the question: scene NPCs are asked to stop their idle hundreds of times a second, and
+        // KillImpl's question ragdolled NPCs that only went down.
+        if (cIsQuestion || g_forceAnimation)
             return res;
 
         action.EventName = apAction->eventName.AsAscii();

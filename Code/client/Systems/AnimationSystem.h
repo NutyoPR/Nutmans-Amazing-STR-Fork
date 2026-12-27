@@ -62,6 +62,13 @@ struct AnimationSystem
      */
     static void SerializeActions(RequestActionEvents& aMessage, LocalComponent& localComponent, LocalAnimationComponent& animationComponent) noexcept;
     /**
+     * @brief Whether an action is an idle worth a log line: one of an essential or protected NPC, other than its last one.
+     * @param apActor The actor performing it.
+     * @param acAction The action.
+     * @param aLastIdleId The idle this returned true for before, updated.
+     */
+    static bool IsStoryIdle(Actor* apActor, const ActionEvent& acAction, uint32_t& aLastIdleId) noexcept;
+    /**
      * @brief Serializes the actions to-be-sent.
      *
      * This function is not being used.

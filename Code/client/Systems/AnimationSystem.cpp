@@ -108,6 +108,8 @@ void PlayFirstAction(World& aWorld, Actor* apActor, RemoteAnimationComponent& aA
     const auto result = ActorMediator::Get()->ForceAction(&actionData);
     if (!result)
         LogRefused(aAnimationComponent, apActor, first, aWorld.GetTick());
+    if (AnimationSystem::IsStoryIdle(apActor, first, aAnimationComponent.LastLoggedIdleId))
+        spdlog::info("Idle {} ({:X}) of remote NPC {:X} replayed, accepted: {}", first.EventName.c_str(), first.IdleId, apActor->formID, result);
     if (first.EventName.starts_with("pa_"))
         spdlog::info("Paired animation {} of remote actor {:X} with {:X} replayed, accepted: {}", first.EventName.c_str(), apActor->formID, pTarget ? pTarget->formID : 0, result);
 
@@ -226,6 +228,19 @@ void AnimationSystem::SerializeActions(RequestActionEvents& aMessage, LocalCompo
 
     aMessage.Actions[localComponent.Id] = std::move(animationComponent.Actions);
     animationComponent.Actions.clear();
+}
+
+bool AnimationSystem::IsStoryIdle(Actor* apActor, const ActionEvent& acAction, uint32_t& aLastIdleId) noexcept
+{
+    constexpr uint32_t cActionIdleId = 0x13002;
+    if (acAction.ActionId != cActionIdleId || acAction.IdleId == 0 || acAction.IdleId == aLastIdleId)
+        return false;
+
+    if (!apActor || apActor->GetExtension()->IsPlayer() || !apActor->GoesDown())
+        return false;
+
+    aLastIdleId = acAction.IdleId;
+    return true;
 }
 
 bool AnimationSystem::Serialize(World& aWorld, const ActionEvent& aActionEvent, const ActionEvent& aLastProcessedAction, std::string* apData)
