@@ -45,6 +45,21 @@ static bool IsMountRef(TESObjectREFR* apRef) noexcept
     return pActor && pActor->IsMount();
 }
 
+// An NPC can try the same idle every frame: one line per NPC and idle every 5 seconds.
+static bool ShouldLogRefusedIdle(const ActionEvent& acAction) noexcept
+{
+    static std::mutex s_lock;
+    static TiltedPhoques::Map<uint64_t, uint64_t> s_loggedAt;
+
+    std::scoped_lock lock(s_lock);
+    uint64_t& loggedAt = s_loggedAt[(static_cast<uint64_t>(acAction.ActorId) << 32) | acAction.IdleId];
+    if (loggedAt != 0 && acAction.Tick < loggedAt + 5000)
+        return false;
+
+    loggedAt = acAction.Tick;
+    return true;
+}
+
 uint8_t TP_MAKE_THISCALL(HookPerformAction, ActorMediator, TESActionData* apAction)
 {
     auto pActor = apAction->actor;
@@ -91,6 +106,15 @@ uint8_t TP_MAKE_THISCALL(HookPerformAction, ActorMediator, TESActionData* apActi
 
         if (action.EventName.starts_with("pa_"))
             spdlog::info("Paired animation {} of local actor {:X} with {:X}, accepted: {}", action.EventName.c_str(), action.ActorId, action.TargetId, res);
+
+        // An idle this game refused didn't play here, so copies mustn't play it: one of them can be in a state that takes it.
+        constexpr uint32_t cActionIdleId = 0x13002;
+        if (!res && action.ActionId == cActionIdleId && action.IdleId != 0 && !pExtension->IsPlayer() && !pActor->IsMount())
+        {
+            if (pActor->GoesDown() && ShouldLogRefusedIdle(action))
+                spdlog::info("Idle {} ({:X}) of local NPC {:X} refused, not sent", action.EventName.c_str(), action.IdleId, action.ActorId);
+            return res;
+        }
 
         // Save for later
         if (res)
