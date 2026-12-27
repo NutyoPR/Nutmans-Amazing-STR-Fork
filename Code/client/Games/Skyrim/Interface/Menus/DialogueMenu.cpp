@@ -1,5 +1,6 @@
 #include <Interface/Menus/DialogueMenu.h>
 
+#include <Interface/Menus/DialogueMovie.h>
 #include <Interface/UI.h>
 #include <Services/PartyDialogueService.h>
 #include <World.h>
@@ -81,6 +82,10 @@ void HookInvoke(void* apMovieView, const char* apMethod, FxResponseArgsBase& aAr
             // Skip the slot reserved for the method name.
             if (pValues && cCount >= 1)
                 World::Get().GetPartyDialogueService().OnDialogueMenuCall(apMethod, pValues + 1, cCount - 1);
+
+            const auto& leader = World::Get().GetPartyDialogueService().GetLeader();
+            if (std::strcmp(apMethod, GameDialogueMenu::kNotifyVoiceReady) == 0 && leader.IsSharingConversation())
+                GameDialogueMenu::SetClickDelay(apMovieView, leader.GetSnapshot().ListShown ? GameDialogueMenu::kListClickDelay : GameDialogueMenu::kLineClickDelay);
         }
     }
 
@@ -197,6 +202,22 @@ bool PlaySkip() noexcept
     RealSkipText(&args);
     t_bypass = false;
     return true;
+}
+
+void SetClickDelay(void* apMovieView, const double aDelay) noexcept
+{
+    // DialogueMenu.as reads it each time it starts the timer that sets bAllowProgress.
+    constexpr const char* cPath = "_global.DialogueMenu.ALLOW_PROGRESS_DELAY";
+    const DialogueMovie cMovie(apMovieView);
+    if (cMovie.GetNumber(cPath))
+    {
+        cMovie.SetNumber(cPath, aDelay);
+        return;
+    }
+
+    static bool s_logged = false;
+    if (!std::exchange(s_logged, true))
+        spdlog::warn("[PartyDialogue] This dialogue menu has no {}, clicks keep its own delay", cPath);
 }
 
 void AllowClick() noexcept

@@ -338,9 +338,10 @@ void PartyDialogueMember::ApplyToMenu(const bool aFull) noexcept
         const GFxValue cArgs[] = {MakeBool(true), MakeBool(true)};
         invoke(GameDialogueMenu::kShowDialogueList, cArgs, 2);
         // DialogueMenu.as takes a topic click only while bAllowProgress is set; SkipText clears it and only OnVoiceReady
-        // (NotifyVoiceReady) sets it again, after ALLOW_PROGRESS_DELAY. On the leader's game the skip goes through and
+        // (NotifyVoiceReady) sets it again, after SetClickDelay's time. On the leader's game the skip goes through and
         // the next line sets it. Here a skip is only a vote: when the line ended by itself and the list came, nothing set
         // it again and the list took no clicks (the 2026-12-20 playtest's softlocks, every time after a member's skip).
+        GameDialogueMenu::SetClickDelay(pMenu->uiMovie, GameDialogueMenu::kListClickDelay);
         invoke(GameDialogueMenu::kNotifyVoiceReady);
     }
 
@@ -362,7 +363,10 @@ void PartyDialogueMember::ApplyToMenu(const bool aFull) noexcept
     const bool cVoiceReadyNow = cSnapshot.VoiceReady && (cNewLine || !cShown.VoiceReady);
     const bool cAskedToSkip = Contains(cSnapshot.SkipVoters, cLocalId);
     if (cVoiceReadyNow && !cAskedToSkip)
+    {
+        GameDialogueMenu::SetClickDelay(pMenu->uiMovie, GameDialogueMenu::kLineClickDelay);
         invoke(GameDialogueMenu::kNotifyVoiceReady);
+    }
 
     // Logged until we know whether every line reaches members as ready to skip (the playtests' unskippable lines).
     if (!aFull && !cSnapshot.Line.empty() && cVoiceReadyNow)

@@ -124,8 +124,12 @@ void PartyDialogueLeader::OnMovieCall(const char* apMethod, const GFxValue* apAr
     }
     else if (std::strcmp(apMethod, GameDialogueMenu::kShowDialogueText) == 0)
     {
+        // NotifyVoiceReady can come before the line's text and has started the line then (2026-12-27 playtest: every line
+        // counted twice, and starting it again took VoiceReady from the members, who couldn't skip).
+        const bool cIsStarted = snapshot.VoiceReady && snapshot.Line.empty();
         snapshot.Line = aCount >= 1 ? ReadString(apArgs[0]) : String();
-        StartLineLocked();
+        if (!cIsStarted)
+            StartLineLocked();
     }
     else if (std::strcmp(apMethod, GameDialogueMenu::kHideDialogueText) == 0)
     {

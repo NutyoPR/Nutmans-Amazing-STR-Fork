@@ -19,7 +19,7 @@ inline constexpr const char* kShowDialogueText = "ShowDialogueText";         // 
 inline constexpr const char* kHideDialogueText = "HideDialogueText";         // ()
 inline constexpr const char* kPopulateDialogueList = "PopulateDialogueList"; // (text, isNew, topicIndex)..., selectedIndex|-1
 inline constexpr const char* kShowDialogueList = "ShowDialogueList";         // (newList, hideExitButton)
-inline constexpr const char* kNotifyVoiceReady = "NotifyVoiceReady";         // (): lets the player skip after 750 ms
+inline constexpr const char* kNotifyVoiceReady = "NotifyVoiceReady";         // (): lets the player click after SetClickDelay's time
 inline constexpr const char* kStartHideMenu = "StartHideMenu";               // (): fades out, then calls CloseMenu and FadeDone
 
 [[nodiscard]] bool IsOpen() noexcept;
@@ -35,6 +35,12 @@ bool InvokePath(void* apMovieView, const char* apPath, const GFxValue* apArgs, u
 // Main thread only. False if the menu isn't open.
 bool PlayTopic(uint32_t aTopicIndex) noexcept;
 bool PlaySkip() noexcept;
+
+// How long the menu ignores clicks after kNotifyVoiceReady. The game's own 750 ms swallowed clicks: people click again as
+// soon as they've read a line. A new list waits longer, so that a click meant for the line before doesn't pick an option.
+inline constexpr double kLineClickDelay = 100.0;
+inline constexpr double kListClickDelay = 400.0;
+void SetClickDelay(void* apMovieView, double aDelay) noexcept;
 
 // Makes the open menu accept a click again (it takes one per line), see kNotifyVoiceReady.
 void AllowClick() noexcept;

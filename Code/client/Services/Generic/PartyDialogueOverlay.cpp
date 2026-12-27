@@ -452,6 +452,7 @@ void PartyDialogueOverlay::OnMenuClick(const GFxFunctionHandler::Params& acParam
     {
         m_listener.OnVoteClick(static_cast<uint32_t>(cTopic));
         // onItemSelect clears bAllowProgress after this; the timer sets it again, so the menu takes another click.
+        GameDialogueMenu::SetClickDelay(acParams.pMovieView, GameDialogueMenu::kLineClickDelay);
         cMovie.Invoke(kStartProgressTimer);
         return;
     }
@@ -464,7 +465,10 @@ void PartyDialogueOverlay::OnMenuClick(const GFxFunctionHandler::Params& acParam
     // who picked the only option could never skip its line. The leader's game still only skips once its own menu allows it.
     const bool cIsMember = std::any_of(m_state.Players.begin(), m_state.Players.end(), [](const Player& acPlayer) { return acPlayer.IsSelf && !acPlayer.IsLeader; });
     if (cOnList && cIsMember)
+    {
+        GameDialogueMenu::SetClickDelay(acParams.pMovieView, GameDialogueMenu::kLineClickDelay);
         cMovie.Invoke(kStartProgressTimer);
+    }
 }
 
 void PartyDialogueOverlay::Play(void* apMovieView, const uint32_t aTopicIndex) noexcept
