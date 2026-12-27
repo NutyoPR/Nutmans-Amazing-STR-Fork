@@ -10,6 +10,8 @@
 #include <Messages/NotifyCutsceneState.h>
 #include <Messages/TeleportRequest.h>
 
+#include <Games/ActorExtension.h>
+
 #include <AI/AIProcess.h>
 #include <AI/Movement/FreeMovement.h>
 #include <AI/Movement/PlayerControls.h>
