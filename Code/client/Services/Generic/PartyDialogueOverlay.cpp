@@ -1,5 +1,6 @@
 #include <Services/PartyDialogueOverlay.h>
 
+#include <Interface/Menus/DialogueMenu.h>
 #include <Services/ImguiService.h>
 #include <Services/NameTagService.h>
 #include <Services/PartyDialogueCommon.h>
