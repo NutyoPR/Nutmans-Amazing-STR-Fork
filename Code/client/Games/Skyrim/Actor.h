@@ -249,6 +249,9 @@ struct Actor : TESObjectREFR
     void SpeakSound(const char* pFile);
     // As when the player talks to them. Skips our own check of whether the conversation may start on this game.
     void StartDialogueWithPlayer() noexcept;
+    // Puts the actor where its current package leads, what Papyrus' Actor.MoveToPackageLocation does. Nothing happens while
+    // it's sitting or sleeping, or if the package has no location.
+    void MoveToPackageLocation() noexcept;
     void StartCombatEx(Actor* apTarget) noexcept;
     void SetCombatTargetEx(Actor* apTarget) noexcept;
     void StartCombat(Actor* apTarget) noexcept;

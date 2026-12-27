@@ -295,6 +295,56 @@ TEST_CASE("Encoding factory", "[encoding.factory]")
     }
 
     {
+        CutsceneStateRequest request;
+        request.SceneId = GameId(2, 0x98543);
+        request.Phase = CutsceneStateRequest::kSceneOver;
+        request.CellId = GameId(1, 0x1234);
+        request.WorldSpaceId = GameId(1, 0x3C);
+        request.Position.x = -76149.f;
+        request.Position.y = 5185.f;
+        request.Position.z = 3874.f;
+
+        Buffer::Writer writer(&buff);
+        request.Serialize(writer);
+
+        Buffer::Reader reader(&buff);
+
+        const ClientMessageFactory factory;
+        auto pMessage = factory.Extract(reader);
+
+        REQUIRE(pMessage);
+        REQUIRE(pMessage->GetOpcode() == request.GetOpcode());
+
+        auto pRequest = CastUnique<CutsceneStateRequest>(std::move(pMessage));
+        REQUIRE(*pRequest == request);
+    }
+
+    {
+        NotifyCutsceneState notify;
+        notify.PlayerId = 2;
+        notify.SceneId = GameId(2, 0x98543);
+        notify.Phase = 7;
+        notify.CellId = GameId(1, 0x1234);
+        notify.Position.x = -700.f;
+        notify.Position.y = 1637.f;
+        notify.Position.z = 3088.f;
+
+        Buffer::Writer writer(&buff);
+        notify.Serialize(writer);
+
+        Buffer::Reader reader(&buff);
+
+        const ServerMessageFactory factory;
+        auto pMessage = factory.Extract(reader);
+
+        REQUIRE(pMessage);
+        REQUIRE(pMessage->GetOpcode() == notify.GetOpcode());
+
+        auto pNotify = CastUnique<NotifyCutsceneState>(std::move(pMessage));
+        REQUIRE(*pNotify == notify);
+    }
+
+    {
         DropItemRequest request;
         request.LocalId = 0xFF001234;
         request.Item.BaseId = GameId(0, 0x12EB7);

@@ -69,7 +69,7 @@ World::World()
     ctx().emplace<VoiceService>(*this, m_dispatcher, m_transport);
     ctx().emplace<DialogueService>(*this, m_dispatcher, m_transport);
     ctx().emplace<PartyDialogueService>(*this, m_dispatcher, m_transport);
-    ctx().emplace<CutsceneService>(*this, m_dispatcher);
+    ctx().emplace<CutsceneService>(*this, m_dispatcher, m_transport);
 
     m_dispatcher.sink<NotifyModMessage>().connect<&PluginService::OnNotifyModMessage>(PluginService::Get());
 

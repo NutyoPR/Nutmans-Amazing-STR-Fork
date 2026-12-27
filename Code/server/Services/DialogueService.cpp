@@ -8,12 +8,15 @@
 #include <Messages/NotifyDialogueSnapshot.h>
 #include <Messages/DialogueVoteRequest.h>
 #include <Messages/NotifyDialogueVote.h>
+#include <Messages/CutsceneStateRequest.h>
+#include <Messages/NotifyCutsceneState.h>
 
 DialogueService::DialogueService(World& aWorld, entt::dispatcher& aDispatcher) noexcept
     : m_world(aWorld)
 {
     m_dialogueSnapshotConnection = aDispatcher.sink<PacketEvent<DialogueSnapshotRequest>>().connect<&DialogueService::OnDialogueSnapshot>(this);
     m_dialogueVoteConnection = aDispatcher.sink<PacketEvent<DialogueVoteRequest>>().connect<&DialogueService::OnDialogueVote>(this);
+    m_cutsceneStateConnection = aDispatcher.sink<PacketEvent<CutsceneStateRequest>>().connect<&DialogueService::OnCutsceneState>(this);
 }
 
 void DialogueService::OnDialogueSnapshot(const PacketEvent<DialogueSnapshotRequest>& acMessage) const noexcept
@@ -61,4 +64,26 @@ void DialogueService::OnDialogueVote(const PacketEvent<DialogueVoteRequest>& acM
     notify.Value = cPacket.Value;
 
     GameServer::Get()->Send(pLeader->GetConnectionId(), notify);
+}
+
+void DialogueService::OnCutsceneState(const PacketEvent<CutsceneStateRequest>& acMessage) const noexcept
+{
+    Player* const pPlayer = acMessage.pPlayer;
+    const auto& cPacket = acMessage.Packet;
+
+    if (!m_world.GetPartyService().IsPlayerLeader(pPlayer))
+    {
+        spdlog::debug("Ignored cutscene state from player {:X}, who doesn't lead a party", pPlayer->GetId());
+        return;
+    }
+
+    NotifyCutsceneState notify{};
+    notify.PlayerId = pPlayer->GetId();
+    notify.SceneId = cPacket.SceneId;
+    notify.Phase = cPacket.Phase;
+    notify.CellId = cPacket.CellId;
+    notify.WorldSpaceId = cPacket.WorldSpaceId;
+    notify.Position = cPacket.Position;
+
+    GameServer::Get()->SendToParty(notify, pPlayer->GetParty(), pPlayer);
 }

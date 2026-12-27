@@ -271,11 +271,23 @@ bool IsPlayerAIDriven() noexcept
 bool CanPlayerWalk() noexcept
 {
     PlayerCharacter* pPlayer = PlayerCharacter::Get();
-    if (!pPlayer || !pPlayer->GetNiNode() || (pPlayer->actorState.flags1 & (kSitSleepMask | kLifeStateMask | kKnockStateMask)) != 0)
+    if (!pPlayer || !pPlayer->GetNiNode())
         return false;
 
     if (const uint32_t cState = GetCameraState(); cState != kFirstPersonState && cState != kThirdPersonState)
         return false;
+
+    return !IsPlayerPosed();
+}
+
+bool IsPlayerPosed() noexcept
+{
+    PlayerCharacter* pPlayer = PlayerCharacter::Get();
+    if (!pPlayer)
+        return false;
+
+    if ((pPlayer->actorState.flags1 & (kSitSleepMask | kLifeStateMask | kKnockStateMask)) != 0)
+        return true;
 
     // Leaked on purpose: static BSFixedStrings would be released after the game's string cache at exit.
     static BSFixedString* s_pAnimationDriven = new BSFixedString("bAnimationDriven");
@@ -284,9 +296,9 @@ bool CanPlayerWalk() noexcept
     {
         bool isSet = false;
         if (pPlayer->animationGraphHolder.GetVariableBool(pName, &isSet) && isSet)
-            return false;
+            return true;
     }
-    return true;
+    return false;
 }
 
 bool IsMoveKeyHeld() noexcept

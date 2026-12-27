@@ -6,9 +6,16 @@
 
 #include <Events/UpdateEvent.h>
 
+#include <Messages/CutsceneStateRequest.h>
+#include <Messages/NotifyCutsceneState.h>
+#include <Messages/TeleportRequest.h>
+
 #include <AI/AIProcess.h>
 #include <AI/Movement/FreeMovement.h>
 #include <AI/Movement/PlayerControls.h>
+#include <Forms/TESObjectCELL.h>
+#include <Forms/TESQuest.h>
+#include <Forms/TESWorldSpace.h>
 #include <Havok/bhkCharacterController.h>
 #include <Interface/Menus/DialogueMenu.h>
 #include <Interface/Menus/PartyDialogueMenu.h>
@@ -16,7 +23,10 @@
 #include <PlayerCharacter.h>
 #include <World.h>
 
+#include <glm/geometric.hpp>
+
 #include <cmath>
+#include <optional>
 
 namespace
 {
@@ -26,17 +36,50 @@ constexpr float kWalkRadius = 128.f;
 constexpr float kMovedDistance = kWalkRadius + 64.f;
 
 constexpr uint32_t kNotDrawn = 1;
+
+// A member further than this from the leader (about 7.3 m) is brought to them when the scene starts.
+constexpr float kFarFromLeader = 512.f;
+// A leader who got less than kProgress far in this time won't reach their mark on their own.
+constexpr auto kStuckTime = std::chrono::seconds(8);
+constexpr float kProgress = 64.f;
+// How long a player put on their mark gets to finish there (turn, sit down) before the scene goes on without that.
+constexpr auto kMarkTime = std::chrono::seconds(3);
+
+// Which phase a playing scene is in, or none while it's starting or ending.
+std::optional<uint32_t> GetRunningPhase(const BGSScene* apScene) noexcept
+{
+    if (!apScene || !apScene->isPlaying || apScene->currentPhaseIndex >= apScene->phases.length)
+        return std::nullopt;
+    return apScene->currentPhaseIndex;
+}
+
+Actor* GetActionActor(const BGSScene* apScene, const BGSSceneAction* apAction) noexcept
+{
+    return Cast<Actor>(apScene->owningQuest ? apScene->owningQuest->GetAliasedRef(apAction->actorId) : nullptr);
+}
+
+// Calls aFunc(action, actor) for each package the phase waits for.
+template <class T> void ForEachBlockingPackage(BGSScene* apScene, const uint32_t aPhase, T&& aFunc) noexcept
+{
+    for (BGSSceneAction* pAction : apScene->actions)
+    {
+        if (pAction && pAction->GetType() == BGSSceneAction::Type::kPackage && pAction->BlocksPhase(aPhase))
+            aFunc(pAction, GetActionActor(apScene, pAction));
+    }
+}
 } // namespace
 
-CutsceneService::CutsceneService(World& aWorld, entt::dispatcher& aDispatcher) noexcept
+CutsceneService::CutsceneService(World& aWorld, entt::dispatcher& aDispatcher, TransportService& aTransport) noexcept
     : m_world(aWorld)
+    , m_transport(aTransport)
 {
     m_updateConnection = aDispatcher.sink<UpdateEvent>().connect<&CutsceneService::OnUpdate>(this);
+    m_cutsceneStateConnection = aDispatcher.sink<NotifyCutsceneState>().connect<&CutsceneService::OnNotifyCutsceneState>(this);
 }
 
 void CutsceneService::OnUpdate(const UpdateEvent&) noexcept
 {
-    const bool cInParty = m_world.GetTransport().IsOnline() && m_world.GetPartyService().IsInParty() && PlayerCharacter::Get();
+    const bool cInParty = m_transport.IsOnline() && m_world.GetPartyService().IsInParty() && PlayerCharacter::Get();
     const bool cSteered = cInParty && FreeMovement::IsPlayerAIDriven();
 
     if (cSteered)
@@ -48,6 +91,226 @@ void CutsceneService::OnUpdate(const UpdateEvent&) noexcept
         UpdateWalking(cSteered);
     else
         StopWalking("no party");
+
+    if (!cInParty)
+        ResetScenes();
+    else if (m_world.GetPartyService().IsLeader())
+        UpdateLeader(cSteered);
+    else
+        UpdateMember();
+}
+
+void CutsceneService::ResetScenes() noexcept
+{
+    m_reportedScene = 0;
+    m_leaderScene = {};
+    m_markScene = 0;
+}
+
+void CutsceneService::UpdateLeader(const bool aSteered) noexcept
+{
+    m_leaderScene = {};
+
+    PlayerCharacter* pPlayer = PlayerCharacter::Get();
+    BGSScene* pScene = pPlayer->GetCurrentScene();
+    const auto cPhase = GetRunningPhase(pScene);
+
+    // Reported until it's over, also once it stops steering the player: a member's copy may still be behind.
+    if (m_reportedScene && (!pScene || pScene->formID != m_reportedScene || !pScene->isPlaying))
+        ReportScene(m_reportedScene, CutsceneStateRequest::kSceneOver);
+
+    if (!cPhase || (!aSteered && !m_reportedScene))
+        return;
+
+    const auto cNow = std::chrono::steady_clock::now();
+    if (m_reportedScene != pScene->formID || m_reportedPhase != *cPhase)
+    {
+        ReportScene(pScene->formID, *cPhase);
+        m_progressPosition = pPlayer->position;
+        m_progressTime = cNow;
+        return;
+    }
+
+    if (!aSteered || FreeMovement::IsPlayerPosed() || glm::distance(glm::vec3(pPlayer->position), glm::vec3(m_progressPosition)) > kProgress)
+    {
+        m_progressPosition = pPlayer->position;
+        m_progressTime = cNow;
+    }
+
+    if (cNow - m_progressTime < kStuckTime)
+        return;
+
+    ForEachBlockingPackage(
+        pScene, *cPhase,
+        [&](BGSSceneAction*, Actor* apActor)
+        {
+            if (apActor == pPlayer)
+                PutOnMark(pScene, "the leader got nowhere for a while");
+        });
+}
+
+void CutsceneService::ReportScene(const uint32_t aFormId, const uint32_t aPhase) noexcept
+{
+    const bool cIsOver = aPhase == CutsceneStateRequest::kSceneOver;
+    // Set first, so that a scene that can't be reported isn't tried every frame.
+    m_reportedScene = cIsOver ? 0 : aFormId;
+    if (cIsOver)
+        m_markScene = 0;
+    m_reportedPhase = aPhase;
+
+    auto& modSystem = m_world.GetModSystem();
+    PlayerCharacter* pPlayer = PlayerCharacter::Get();
+
+    CutsceneStateRequest request{};
+    request.Phase = aPhase;
+    request.Position = pPlayer->position;
+    if (!modSystem.GetServerModId(aFormId, request.SceneId))
+        return;
+    if (const TESObjectCELL* pCell = pPlayer->GetParentCellEx())
+        modSystem.GetServerModId(pCell->formID, request.CellId);
+    if (const TESWorldSpace* pWorldSpace = pPlayer->GetWorldSpace())
+        modSystem.GetServerModId(pWorldSpace->formID, request.WorldSpaceId);
+
+    m_transport.Send(request);
+
+    if (cIsOver)
+        spdlog::info("[Cutscene] Told the party that scene {:X} is over", aFormId);
+    else
+        spdlog::info("[Cutscene] Told the party that scene {:X} is in phase {}", aFormId, aPhase);
+}
+
+void CutsceneService::OnNotifyCutsceneState(const NotifyCutsceneState& acMessage) noexcept
+{
+    auto& modSystem = m_world.GetModSystem();
+    const uint32_t cSceneId = modSystem.GetGameId(acMessage.SceneId);
+    if (!cSceneId || m_world.GetPartyService().IsLeader())
+        return;
+
+    if (m_leaderScene.FormId != cSceneId)
+    {
+        m_leaderScene = {};
+        m_leaderScene.FormId = cSceneId;
+        m_markScene = 0;
+        spdlog::info("[Cutscene] Following the leader's scene {:X}, in phase {}", cSceneId, acMessage.Phase);
+    }
+
+    m_leaderScene.PlayerId = acMessage.PlayerId;
+    m_leaderScene.Phase = acMessage.Phase;
+    m_leaderScene.CellId = acMessage.CellId ? modSystem.GetGameId(acMessage.CellId) : 0;
+    m_leaderScene.WorldSpaceId = acMessage.WorldSpaceId ? modSystem.GetGameId(acMessage.WorldSpaceId) : 0;
+    m_leaderScene.Position = acMessage.Position;
+}
+
+void CutsceneService::UpdateMember() noexcept
+{
+    m_reportedScene = 0;
+    if (!m_leaderScene.FormId)
+        return;
+
+    PlayerCharacter* pPlayer = PlayerCharacter::Get();
+    BGSScene* pScene = pPlayer->GetCurrentScene();
+    const bool cIsOver = m_leaderScene.Phase == CutsceneStateRequest::kSceneOver;
+    if (!pScene || pScene->formID != m_leaderScene.FormId || !pScene->isPlaying)
+    {
+        // Not playing here yet, or already done. Only a scene still running for the leader can start here in a moment.
+        if (cIsOver)
+        {
+            spdlog::info("[Cutscene] The leader's scene {:X} is over here too", m_leaderScene.FormId);
+            m_leaderScene = {};
+        }
+        return;
+    }
+
+    // Loading.
+    if (!pPlayer->GetNiNode())
+        return;
+
+    if (!cIsOver && !m_leaderScene.Gathered)
+        GatherAtLeader();
+
+    if (const auto cPhase = GetRunningPhase(pScene); cPhase && *cPhase < m_leaderScene.Phase)
+        CatchUp(pScene);
+}
+
+void CutsceneService::GatherAtLeader() noexcept
+{
+    m_leaderScene.Gathered = true;
+
+    PlayerCharacter* pPlayer = PlayerCharacter::Get();
+    const TESWorldSpace* pWorldSpace = pPlayer->GetWorldSpace();
+    const TESObjectCELL* pCell = pPlayer->GetParentCellEx();
+    const uint32_t cWorldSpaceId = pWorldSpace ? pWorldSpace->formID : 0;
+
+    // Outdoors the cells of one worldspace join up, indoors each is a place of its own.
+    const bool cSamePlace = cWorldSpaceId == m_leaderScene.WorldSpaceId && (cWorldSpaceId || (pCell && pCell->formID == m_leaderScene.CellId));
+    const float cDistance = glm::distance(glm::vec3(pPlayer->position), glm::vec3(m_leaderScene.Position));
+    if (cSamePlace && cDistance <= kFarFromLeader)
+    {
+        spdlog::info("[Cutscene] Scene {:X} starts here too, {:.0f} units from the leader", m_leaderScene.FormId, cDistance);
+        return;
+    }
+
+    if (cSamePlace)
+        spdlog::info("[Cutscene] Going to the leader for scene {:X}, {:.0f} units away", m_leaderScene.FormId, cDistance);
+    else
+        spdlog::info("[Cutscene] Going to the leader for scene {:X}, who is somewhere else", m_leaderScene.FormId);
+
+    // The same as the teleport button in the party menu.
+    TeleportRequest request{};
+    request.PlayerId = static_cast<uint16_t>(m_leaderScene.PlayerId);
+    m_transport.Send(request);
+}
+
+// The leader's scene is past this phase. Lines and timers still run to their end here, only the walking is cut short.
+void CutsceneService::CatchUp(BGSScene* apScene) noexcept
+{
+    const uint32_t cPhase = apScene->currentPhaseIndex;
+    ForEachBlockingPackage(
+        apScene, cPhase,
+        [&](BGSSceneAction* apAction, Actor* apActor)
+        {
+            if (apActor == PlayerCharacter::Get())
+            {
+                if (!PutOnMark(apScene, "the leader's scene went on"))
+                    return;
+
+                apAction->SetComplete();
+                spdlog::info(
+                    "[Cutscene] Scene {:X} phase {}: package {} of the player still isn't done on the mark, counted as done", apScene->formID, cPhase, apAction->GetIndex());
+                return;
+            }
+
+            // Packages only complete on the game running the NPC's AI. The leader's scene going on means that it's done.
+            const ActorExtension* pExtension = apActor ? apActor->GetExtension() : nullptr;
+            if (!pExtension || !pExtension->IsRemote())
+                return;
+
+            apAction->SetComplete();
+            spdlog::info(
+                "[Cutscene] Scene {:X} phase {}: package {} of {:X} counts as done, the leader's scene went on", apScene->formID, cPhase, apAction->GetIndex(), apActor->formID);
+        });
+}
+
+bool CutsceneService::PutOnMark(BGSScene* apScene, const char* acpReason) noexcept
+{
+    PlayerCharacter* pPlayer = PlayerCharacter::Get();
+    const uint32_t cPhase = apScene->currentPhaseIndex;
+    const auto cNow = std::chrono::steady_clock::now();
+
+    if (m_markScene == apScene->formID && m_markPhase == cPhase)
+        return cNow - m_markTime >= kMarkTime;
+
+    m_markScene = apScene->formID;
+    m_markPhase = cPhase;
+    m_markTime = cNow;
+
+    const NiPoint3 cBefore = pPlayer->position;
+    pPlayer->MoveToPackageLocation();
+    const NiPoint3 cAfter = pPlayer->position;
+    spdlog::info(
+        "[Cutscene] Scene {:X} phase {}: put the player on their mark, {} (from ({:.0f}, {:.0f}, {:.0f}) to ({:.0f}, {:.0f}, {:.0f}))", apScene->formID, cPhase, acpReason,
+        cBefore.x, cBefore.y, cBefore.z, cAfter.x, cAfter.y, cAfter.z);
+    return false;
 }
 
 void CutsceneService::UpdateWalking(const bool aSteered) noexcept

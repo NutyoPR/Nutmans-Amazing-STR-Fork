@@ -1036,6 +1036,15 @@ bool Actor::PlayIdle(TESIdleForm* apIdle) noexcept
     return s_pPlayIdle(this, apIdle);
 }
 
+// Checked in the 1.7.104 executable with Ghidra: the Papyrus native (140a01640) has a case for the player and queues a call of
+// this function (1406867d0) for the main thread, with the same second argument.
+void Actor::MoveToPackageLocation() noexcept
+{
+    TP_THIS_FUNCTION(TMoveToPackageLocation, void, Actor, bool);
+    POINTER_SKYRIMSE(TMoveToPackageLocation, s_moveToPackageLocation, 37471);
+    TiltedPhoques::ThisCall(s_moveToPackageLocation, this, false);
+}
+
 void Actor::Respawn() noexcept
 {
     Resurrect(false);
