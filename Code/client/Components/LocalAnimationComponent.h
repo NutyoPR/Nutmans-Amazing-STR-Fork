@@ -5,6 +5,7 @@
 #endif
 
 #include <Structs/ActionEvent.h>
+#include <Systems/MovementRate.h>
 
 struct LocalAnimationComponent
 {
@@ -15,6 +16,11 @@ struct LocalAnimationComponent
     // Actions performed since RateStartTick, to log actors that flood their copies
     uint32_t RateCount{0};
     uint64_t RateStartTick{0};
+
+    MovementRate::State Movement;
+    // Where the actor was when the movement rates were last assigned
+    glm::vec3 AssignedPosition{};
+    float AssignedYaw{0.f};
 
     void Append(const ActionEvent& acEvent) noexcept { Actions.push_back(acEvent); }
 };

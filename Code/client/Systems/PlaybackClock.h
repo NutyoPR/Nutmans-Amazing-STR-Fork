@@ -43,9 +43,9 @@ struct PlaybackClock
 
     // Estimates only use snapshots that arrived within this window, so they follow changing network conditions
     static constexpr double cSampleWindow = 3000.0;
-    // Holds a whole window of snapshots at the ~30 per second players are sent at
-    static constexpr size_t cMaxSamples = 128;
-    // Assumed until two snapshots have arrived, as slow as NPCs out of combat are sent
+    // Holds a whole window of snapshots at 60 per second, the highest rate in MovementRate
+    static constexpr size_t cMaxSamples = 224;
+    // Assumed until two snapshots have arrived, as slow as the lowest rate in MovementRate
     static constexpr double cDefaultSnapshotInterval = 100.0;
     // How many of the newest gaps between snapshots are checked for the owner sending less often
     static constexpr size_t cRecentGaps = 4;
