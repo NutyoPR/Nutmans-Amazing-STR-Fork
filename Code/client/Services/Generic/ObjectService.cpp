@@ -514,6 +514,11 @@ void ObjectService::OnNotifyScriptAnimation(const NotifyScriptAnimation& acMessa
     BSFixedString eventName(acMessage.EventName.c_str());
     if (acMessage.Animation == String{})
     {
+        if (IsRepeatedScriptAnimation(pObject->formID, acMessage.EventName.c_str(), true))
+        {
+            spdlog::info("Script animation {} of {:X} was already played by a script here, not played again", acMessage.EventName.c_str(), pObject->formID);
+            return;
+        }
         pObject->SendAnimationEvent(&eventName);
     }
     else
