@@ -32,12 +32,53 @@ TCompareVariables* RealCompareVariables = nullptr;
 using TDebugSendAnimationEvent = void(BSScript::IVirtualMachine*, uint32_t, void*, TESObjectREFR*, BSFixedString*);
 static TDebugSendAnimationEvent* RealDebugSendAnimationEvent = nullptr;
 
+bool IsRepeatedScriptAnimation(uint32_t aFormId, const char* acpEventName, bool aFromOtherPlayer) noexcept
+{
+    using namespace std::chrono_literals;
+    // The same scene was seen up to 0.6 s apart on two games.
+    constexpr auto cSameStep = 1500ms;
+
+    struct PlayedEvent
+    {
+        std::chrono::steady_clock::time_point At;
+        uint32_t FormId;
+        String EventName;
+        bool FromOtherPlayer;
+    };
+    // Scripts run on several threads.
+    static std::mutex s_lock;
+    static TiltedPhoques::Vector<PlayedEvent> s_played;
+
+    std::scoped_lock lock(s_lock);
+    const auto cNow = std::chrono::steady_clock::now();
+    s_played.erase(std::remove_if(s_played.begin(), s_played.end(), [&](const PlayedEvent& acPlayed) { return cNow - acPlayed.At > cSameStep; }), s_played.end());
+
+    for (auto& played : s_played)
+    {
+        if (played.FormId != aFormId || _stricmp(played.EventName.c_str(), acpEventName) != 0)
+            continue;
+        if (played.FromOtherPlayer != aFromOtherPlayer)
+            return true;
+
+        played.At = cNow;
+        return false;
+    }
+
+    s_played.push_back({cNow, aFormId, acpEventName, aFromOtherPlayer});
+    return false;
+}
+
 static void HookDebugSendAnimationEvent(BSScript::IVirtualMachine* apVm, uint32_t aStackId, void* apTag, TESObjectREFR* apRef, BSFixedString* apEventName)
 {
     const char* pcEventName = apEventName ? apEventName->AsAscii() : nullptr;
     if (apRef && pcEventName && pcEventName[0] != '\0')
     {
         spdlog::debug("Debug.SendAnimationEvent captured: ref {:X}, event {}", apRef->formID, pcEventName);
+        if (IsRepeatedScriptAnimation(apRef->formID, pcEventName, false))
+        {
+            spdlog::info("Script animation {} of {:X} already came from another player, not played again", pcEventName, apRef->formID);
+            return;
+        }
         World::Get().GetRunner().Trigger(ScriptAnimationEvent(apRef->formID, String{}, pcEventName));
     }
 
