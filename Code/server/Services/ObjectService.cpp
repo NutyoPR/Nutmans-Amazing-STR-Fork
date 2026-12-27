@@ -150,12 +150,9 @@ void ObjectService::OnLockChange(const PacketEvent<LockChangeRequest>& acMessage
         if (pPlayer == acMessage.pPlayer)
             continue;
 
-        const auto& senderCell = acMessage.pPlayer->GetCellComponent();
-        const auto& recipientCell = pPlayer->GetCellComponent();
-        // Exterior references can be loaded by players in neighboring cells.
-        const bool cNearbyExterior = !senderCell.IsInInteriorCell() && !recipientCell.IsInInteriorCell() && senderCell.IsInRange(recipientCell, false);
-        if (recipientCell.Cell == acMessage.Packet.CellId || cNearbyExterior)
-            pPlayer->Send(notifyLockChange);
+        // Everyone gets it: the door can be in memory for players in other cells, such as a shop door seen from the
+        // other side. Clients that don't have the reference skip it.
+        pPlayer->Send(notifyLockChange);
     }
 }
 
