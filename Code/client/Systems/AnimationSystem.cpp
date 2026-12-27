@@ -65,6 +65,8 @@ void AnimationSystem::Update(World& aWorld, Actor* apActor, RemoteAnimationCompo
         actionData.someFlag = ((first.Type & 0x4) != 0) ? 1 : 0;
 
         const auto result = ActorMediator::Get()->ForceAction(&actionData);
+        if (first.EventName.starts_with("pa_"))
+            spdlog::info("Paired animation {} of remote actor {:X} with {:X} replayed, accepted: {}", first.EventName.c_str(), apActor->formID, pTarget ? pTarget->formID : 0, result);
 
         if (aAnimationComponent.ReplayCount > 0)
             aAnimationComponent.ReplayCount--;

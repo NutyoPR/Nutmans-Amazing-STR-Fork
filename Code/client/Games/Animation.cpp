@@ -92,6 +92,9 @@ uint8_t TP_MAKE_THISCALL(HookPerformAction, ActorMediator, TESActionData* apActi
         action.TargetEventName = apAction->targetEventName.AsAscii();
         action.IdleId = apAction->idleForm ? apAction->idleForm->formID : 0;
 
+        if (action.EventName.starts_with("pa_"))
+            spdlog::info("Paired animation {} of local actor {:X} with {:X}, accepted: {}", action.EventName.c_str(), action.ActorId, action.TargetId, res);
+
         // Save for later
         if (res)
         {
