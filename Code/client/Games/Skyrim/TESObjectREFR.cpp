@@ -422,6 +422,17 @@ void TESObjectREFR::Delete() const noexcept
 
     PAPYRUS_FUNCTION(void, ObjectReference, Delete);
 
+    // The glow of an enchanted weapon keeps using the weapon's model until the effect's next update. A save loaded before
+    // that, from a menu that pauses the game, clears the effect after the model is gone and crashes.
+    if (const Actor* pActor = Cast<Actor>(this))
+    {
+        for (ActorMagicCaster* pCaster : pActor->casters)
+        {
+            if (pCaster)
+                pCaster->StopWeaponEnchantment();
+        }
+    }
+
     s_pDelete(this);
 }
 
