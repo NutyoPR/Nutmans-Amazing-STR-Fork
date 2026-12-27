@@ -998,6 +998,10 @@ void CharacterService::OnNotifyActionEvents(const NotifyActionEvents& acMessage)
     {
         auto itor = std::find_if(std::begin(view), std::end(view), [serverId = serverId, view](entt::entity entity) { return view.get<RemoteComponent>(entity).Id == serverId; });
 
+        const bool cIsPaired = std::any_of(actions.begin(), actions.end(), [](const ActionEvent& acAction) { return acAction.EventName.starts_with("pa_"); });
+        if (cIsPaired)
+            spdlog::info("Received a paired animation for server id {:X}, copy found: {}", serverId, itor != std::end(view));
+
         if (itor == std::end(view))
             continue;
 
@@ -1021,6 +1025,21 @@ void CharacterService::OnActionEvent(const ActionEvent& acActionEvent) const noe
         auto& localComponent = view.get<LocalAnimationComponent>(*itor);
 
         localComponent.Append(acActionEvent);
+
+        // More than this and the actor's copies can't play one action a frame, see AnimationSystem::Update
+        constexpr uint64_t cRateWindow = 5000;
+        constexpr uint32_t cManyActions = 150;
+        const uint64_t cNow = m_world.GetTick();
+        ++localComponent.RateCount;
+        if (cNow - localComponent.RateStartTick >= cRateWindow)
+        {
+            if (localComponent.RateCount >= cManyActions)
+                spdlog::warn(
+                    "Actor {:X} performed {} actions in {} ms, last {} (action {:X}, idle {:X})", acActionEvent.ActorId, localComponent.RateCount, cNow - localComponent.RateStartTick,
+                    acActionEvent.EventName.c_str(), acActionEvent.ActionId, acActionEvent.IdleId);
+            localComponent.RateCount = 0;
+            localComponent.RateStartTick = cNow;
+        }
     }
     else if (m_transport.IsOnline())
     {
