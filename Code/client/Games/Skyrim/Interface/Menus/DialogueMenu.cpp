@@ -1,5 +1,6 @@
 #include <Interface/Menus/DialogueMenu.h>
 
+#include <AI/Movement/FreeMovement.h>
 #include <Interface/Menus/DialogueMovie.h>
 #include <Interface/UI.h>
 #include <Services/PartyDialogueService.h>
@@ -26,8 +27,25 @@
 // object holding it) and calls the function found with that object as "this" (140d26750). That lookup is the one AS2
 // paths go through ("_root.a.b"); that it takes dotted paths is Scaleform's documented Invoke behaviour, not traced
 // further in the binary.
+//
+// The menu's ProcessMessage (51506, 14092a5a0) hands key events to the movie, see PartyDialogueMenu.cpp for how they look.
 namespace
 {
+// GFx event types and key codes.
+constexpr uint32_t kGfxKeyDown = 5;
+constexpr uint32_t kGfxKeyUp = 6;
+constexpr uint32_t kGfxArrowLeft = 37;
+constexpr uint32_t kGfxArrowDown = 40;
+
+// What UI message 6 carries: BSUIScaleformData, the GFx event at +0x10.
+struct ScaleformMessageData
+{
+    void* vtable;
+    uint64_t unk08;
+    const uint32_t* pEvent;
+};
+static_assert(offsetof(ScaleformMessageData, pEvent) == 0x10);
+
 // The args FxDelegate::Invoke gets. Slot 1 of the vtable hands out the values and their count; slot 0 of the values is
 // left free for the method name (FxResponseArgs<N>: values at +8, count at +0x50; FxResponseArgsList: pointer at +8,
 // count at +0x10; both checked).
@@ -38,11 +56,13 @@ struct FxResponseArgsBase
 };
 
 using TInvoke = void(void* apMovieView, const char* apMethod, FxResponseArgsBase& aArgs);
+using TProcessMessage = UI_MESSAGE_RESULTS(IMenu* apMenu, UIMessage& aMessage);
 using TMovieInvoke = bool(void* apMovieView, const char* apMethod, const GFxValue* apArgs, uint32_t aCount);
 
 TInvoke* RealInvoke = nullptr;
 FxDelegateHandler::CallbackFn* RealTopicClicked = nullptr;
 FxDelegateHandler::CallbackFn* RealSkipText = nullptr;
+TProcessMessage* RealProcessMessage = nullptr;
 
 // Set while PlayTopic/PlaySkip call the real handlers, so the hooks let them through.
 thread_local bool t_bypass = false;
@@ -123,6 +143,14 @@ void HookSkipText(const FxDelegateArgs* apArgs)
 {
     if (t_bypass || World::Get().GetPartyDialogueService().GetLeader().OnSkip())
         RealSkipText(apArgs);
+}
+
+UI_MESSAGE_RESULTS HookProcessMessage(IMenu* apMenu, UIMessage& aMessage)
+{
+    if (GameDialogueMenu::IsWalkingKey(aMessage))
+        return UI_MESSAGE_RESULTS::kHandled;
+
+    return RealProcessMessage(apMenu, aMessage);
 }
 } // namespace
 
@@ -220,6 +248,28 @@ void SetClickDelay(void* apMovieView, const double aDelay) noexcept
         spdlog::warn("[PartyDialogue] This dialogue menu has no {}, clicks keep its own delay", cPath);
 }
 
+bool GetKeyEvent(const UIMessage& acMessage, uint32_t& aKey, bool& aDown) noexcept
+{
+    if (acMessage.eType != UIMessage::kScaleformEvent || !acMessage.data)
+        return false;
+
+    const uint32_t* pEvent = static_cast<const ScaleformMessageData*>(acMessage.data)->pEvent;
+    if (!pEvent || (pEvent[0] != kGfxKeyDown && pEvent[0] != kGfxKeyUp))
+        return false;
+
+    aDown = pEvent[0] == kGfxKeyDown;
+    aKey = pEvent[1];
+    return true;
+}
+
+bool IsWalkingKey(const UIMessage& acMessage) noexcept
+{
+    uint32_t key = 0;
+    bool down = false;
+    // Releases go through, so that the movie never sees a key stuck.
+    return GetKeyEvent(acMessage, key, down) && down && key >= kGfxArrowLeft && key <= kGfxArrowDown && FreeMovement::IsMoveKeyHeld();
+}
+
 void AllowClick() noexcept
 {
     if (const IMenu* pMenu = Get())
@@ -233,12 +283,15 @@ static TiltedPhoques::Initializer s_dialogueMenuInit(
         POINTER_SKYRIMSE(TInvoke, s_invoke, 82640);
         POINTER_SKYRIMSE(FxDelegateHandler::CallbackFn, s_topicClicked, 51509);
         POINTER_SKYRIMSE(FxDelegateHandler::CallbackFn, s_skipText, 51508);
+        POINTER_SKYRIMSE(TProcessMessage, s_processMessage, 51506);
 
         RealInvoke = s_invoke.Get();
         RealTopicClicked = s_topicClicked.Get();
         RealSkipText = s_skipText.Get();
+        RealProcessMessage = s_processMessage.Get();
 
         TP_HOOK(&RealInvoke, HookInvoke);
         TP_HOOK(&RealTopicClicked, HookTopicClicked);
         TP_HOOK(&RealSkipText, HookSkipText);
+        TP_HOOK(&RealProcessMessage, HookProcessMessage);
     });

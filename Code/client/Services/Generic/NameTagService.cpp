@@ -2,6 +2,7 @@
 
 #include <Services/NameTagService.h>
 
+#include <Services/CutsceneService.h>
 #include <Services/ImguiService.h>
 #include <Services/PartyService.h>
 
@@ -251,6 +252,10 @@ void NameTagService::OnDraw() noexcept
 
     auto* pLocalPlayer = PlayerCharacter::Get();
     if (!pLocalPlayer)
+        return;
+
+    // The others are hidden during these scenes, so their names are too.
+    if (m_world.ctx().at<CutsceneService>().IsHidingParty())
         return;
 
     // Don't draw nametags while menus that cover the screen are open.
