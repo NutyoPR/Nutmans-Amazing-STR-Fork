@@ -2288,7 +2288,6 @@ void CharacterService::ApplyLeveledNpcPick(Actor* apActor, const GameId& acPickI
         apActor->formID, pBase->formID, localPickId, cPickId);
 
     // Defer reference changes to the service update: cell attach may still own the actor here.
-    // Queueing to the runner from a drained task would re-lock its drain mutex.
     // Preserve the stage when a newer pick arrives during a disable or rebuild.
     m_pendingLeveledConforms[apActor->formID] = cPickId;
 }
