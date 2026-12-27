@@ -94,15 +94,11 @@ struct KeyMapping
 };
 static_assert(sizeof(KeyMapping) == 0x18);
 
-struct Area
-{
-    float X{};
-    float Y{};
-    float Radius{};
-};
+using FreeMovement::Area;
 
 std::mutex s_areaLock;
 Area s_area;
+std::optional<Area> s_near;
 std::atomic<bool> s_allowed{false};
 std::atomic<bool> s_stickPushed{false};
 
@@ -192,32 +188,50 @@ void GetForward(const PlayerCharacter* apPlayer, float& aX, float& aY) noexcept
     }
 }
 
-// Takes the part that leads out of the area off the move input. Along the edge it still goes.
+// Takes the part of a direction that leads out of the area off it. Along the edge it still goes. Returns whether there was any.
+bool RemoveOutward(const PlayerCharacter* apPlayer, const Area& acArea, float& aWorldX, float& aWorldY) noexcept
+{
+    const float cOutX = apPlayer->position.x - acArea.X;
+    const float cOutY = apPlayer->position.y - acArea.Y;
+    const float cDistance = std::sqrt(cOutX * cOutX + cOutY * cOutY);
+    if (cDistance < acArea.Radius || cDistance < 1.f)
+        return false;
+
+    const float cOutward = (aWorldX * cOutX + aWorldY * cOutY) / cDistance;
+    if (cOutward <= 0.001f)
+        return false;
+
+    aWorldX -= cOutward * cOutX / cDistance;
+    aWorldY -= cOutward * cOutY / cDistance;
+    return true;
+}
+
 void KeepInside(const PlayerCharacter* apPlayer, float& aMoveX, float& aMoveY) noexcept
 {
     Area area;
+    std::optional<Area> nearArea;
     {
         std::scoped_lock lock(s_areaLock);
         area = s_area;
+        nearArea = s_near;
     }
-
-    const float cOutX = apPlayer->position.x - area.X;
-    const float cOutY = apPlayer->position.y - area.Y;
-    const float cDistance = std::sqrt(cOutX * cOutX + cOutY * cOutY);
-    if (cDistance < area.Radius || cDistance < 1.f)
-        return;
 
     float forwardX, forwardY;
     GetForward(apPlayer, forwardX, forwardY);
 
     float worldX = forwardX * aMoveY + forwardY * aMoveX;
     float worldY = forwardY * aMoveY - forwardX * aMoveX;
-    const float cOutward = (worldX * cOutX + worldY * cOutY) / cDistance;
-    if (cOutward <= 0.f)
+    bool changed = RemoveOutward(apPlayer, area, worldX, worldY);
+    if (nearArea && RemoveOutward(apPlayer, *nearArea, worldX, worldY))
+    {
+        changed = true;
+        // Along the edge of one leads out of the other: a corner.
+        if (RemoveOutward(apPlayer, area, worldX, worldY))
+            worldX = worldY = 0.f;
+    }
+    if (!changed)
         return;
 
-    worldX -= cOutward * cOutX / cDistance;
-    worldY -= cOutward * cOutY / cDistance;
     aMoveX = worldX * forwardY - worldY * forwardX;
     aMoveY = worldX * forwardX + worldY * forwardY;
 
@@ -372,11 +386,12 @@ void OnInput(const InputEvent* apEvents) noexcept
     }
 }
 
-void Allow(const float aX, const float aY, const float aRadius) noexcept
+void Allow(const Area& acArea, const std::optional<Area>& acNear) noexcept
 {
     {
         std::scoped_lock lock(s_areaLock);
-        s_area = {aX, aY, aRadius};
+        s_area = acArea;
+        s_near = acNear;
     }
     s_allowed = true;
 }

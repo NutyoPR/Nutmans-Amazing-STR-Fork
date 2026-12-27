@@ -11,6 +11,7 @@
 #include <Messages/TeleportRequest.h>
 
 #include <Games/ActorExtension.h>
+#include <Games/Misc/MenuTopicManager.h>
 
 #include <AI/AIProcess.h>
 #include <AI/Movement/FreeMovement.h>
@@ -28,6 +29,7 @@
 #include <glm/geometric.hpp>
 
 #include <cmath>
+#include <algorithm>
 #include <optional>
 
 namespace
@@ -44,8 +46,10 @@ constexpr float kFarFromLeader = 512.f;
 // A leader who got less than kProgress far in this time won't reach their mark on their own.
 constexpr auto kStuckTime = std::chrono::seconds(8);
 constexpr float kProgress = 64.f;
-// How long a player put on their mark gets to finish there (turn, sit down) before the scene goes on without that.
-constexpr auto kMarkTime = std::chrono::seconds(3);
+// How long a player put on their mark gets to finish there before the scene goes on without that: just standing there, or
+// sitting down and the like.
+constexpr auto kMarkTime = std::chrono::milliseconds(250);
+constexpr auto kMarkPoseTime = std::chrono::seconds(3);
 
 // Which phase a playing scene is in, or none while it's starting or ending.
 std::optional<uint32_t> GetRunningPhase(const BGSScene* apScene) noexcept
@@ -300,7 +304,7 @@ bool CutsceneService::PutOnMark(BGSScene* apScene, const char* acpReason) noexce
     const auto cNow = std::chrono::steady_clock::now();
 
     if (m_markScene == apScene->formID && m_markPhase == cPhase)
-        return cNow - m_markTime >= kMarkTime;
+        return cNow - m_markTime >= (FreeMovement::IsPlayerPosed() ? kMarkPoseTime : kMarkTime);
 
     m_markScene = apScene->formID;
     m_markPhase = cPhase;
@@ -341,10 +345,31 @@ void CutsceneService::UpdateWalking(const bool aSteered) noexcept
             cPosition.x, cPosition.y, cPosition.z, kWalkRadius);
     }
 
+    // Enderal's NPCs who walk up to the player to talk run the ForceGreet package (3C1C4). It only stays in its talking part
+    // while they're within a set distance of the player, for most 300 units, for some 64. Walking out of that made Aixon (3B8E7
+    // in MQ05, 68 units) end the talk and start it again from the top. So the player gets no further from them than they were
+    // when it began.
+    std::optional<FreeMovement::Area> nearGreeter;
+    const uint32_t cGreeterId = GameDialogueMenu::IsOpen() ? m_greeterFormId.load() : 0;
+    const Actor* pGreeter = cGreeterId ? Cast<Actor>(TESForm::GetById(cGreeterId)) : nullptr;
+    if (pGreeter && MenuTopicManager::IsPlayerDialogueSpeaker(pGreeter))
+    {
+        if (m_greeterDistance == 0.f)
+        {
+            m_greeterDistance = std::max(glm::distance(glm::vec2(cPosition.x, cPosition.y), glm::vec2(pGreeter->position.x, pGreeter->position.y)), 1.f);
+            spdlog::info("[Cutscene] {:X} walked up to the player, who stays within {:.0f} units of them", cGreeterId, m_greeterDistance);
+        }
+        nearGreeter = FreeMovement::Area{pGreeter->position.x, pGreeter->position.y, m_greeterDistance};
+    }
+    else
+    {
+        m_greeterDistance = 0.f;
+    }
+
     // The origin stays while something holds the player for a moment, like an idle.
     const bool cCanWalk = !PartyDialogue::IsOwnMenuOpen() && FreeMovement::CanPlayerWalk();
     if (cCanWalk)
-        FreeMovement::Allow(m_originX, m_originY, kWalkRadius);
+        FreeMovement::Allow({m_originX, m_originY, kWalkRadius}, nearGreeter);
     else
         FreeMovement::Disallow();
 
@@ -356,6 +381,7 @@ void CutsceneService::StopWalking(const char* acpReason) noexcept
 {
     FreeMovement::Disallow();
     m_walking = false;
+    m_greeterDistance = 0.f;
     if (std::exchange(m_locked, false))
         spdlog::info("[Cutscene] No longer walking while locked: {}", acpReason);
 }

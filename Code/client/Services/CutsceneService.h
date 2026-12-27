@@ -35,6 +35,9 @@ struct CutsceneService
     // The game is steering this player, and the party is hidden.
     [[nodiscard]] bool IsHidingParty() const noexcept { return m_hidingParty; }
 
+    // Told when a conversation on this game starts, with the NPC if they walked up to the player, or 0. Safe from any thread.
+    void OnConversationStart(uint32_t aGreeterFormId) noexcept { m_greeterFormId = aGreeterFormId; }
+
 private:
     // What was changed on another player's copy, to put back only that.
     struct HiddenCopy
@@ -93,6 +96,10 @@ private:
     // Where the player was when the game locked them in place.
     float m_originX{0.f};
     float m_originY{0.f};
+    // An NPC who walked up to the player ends the talk once they're too far apart, and then starts it all over: how far the
+    // player may be from them. See UpdateWalking.
+    float m_greeterDistance{0.f};
+    std::atomic<uint32_t> m_greeterFormId{0};
     bool m_locked{false};
     bool m_walking{false};
 
