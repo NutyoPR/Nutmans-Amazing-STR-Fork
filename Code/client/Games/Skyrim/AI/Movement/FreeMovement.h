@@ -14,6 +14,8 @@ namespace FreeMovement
 [[nodiscard]] bool IsPlayerAIDriven() noexcept;
 // The player is on their feet, alive and seen through the normal first or third person camera, with no animation moving them.
 [[nodiscard]] bool CanPlayerWalk() noexcept;
+// The player is seated, down, or in an animation, rather than standing or walking.
+[[nodiscard]] bool IsPlayerPosed() noexcept;
 // Whether the player is walking this way right now. The same keys and stick also move the selection in the dialogue menu.
 [[nodiscard]] bool IsMoveKeyHeld() noexcept;
 

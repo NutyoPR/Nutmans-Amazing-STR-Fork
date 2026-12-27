@@ -73,6 +73,7 @@ enum ClientOpcode : unsigned char
     kRequestPvpAggression,
     kDialogueSnapshotRequest,
     kDialogueVoteRequest,
+    kCutsceneStateRequest,
     kClientOpcodeMax
 };
 
@@ -152,5 +153,6 @@ enum ServerOpcode : unsigned char
     kNotifyPvpAggression,
     kNotifyDialogueSnapshot,
     kNotifyDialogueVote,
+    kNotifyCutsceneState,
     kServerOpcodeMax
 };

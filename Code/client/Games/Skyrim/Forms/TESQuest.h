@@ -30,6 +30,8 @@ struct BGSSceneAction
     [[nodiscard]] bool IsRunning() const noexcept { return status & 1; }
     // What the IsSceneActionComplete condition checks (BGSScene::IsActionComplete, 0x1403A18F0 in 1.6.1170)
     [[nodiscard]] bool IsComplete() const noexcept { return status & 2; }
+    // The same as the action does itself once it's done (vtable slot 0x11 of BGSSceneActionPackage, 1403ac2b0 in 1.7.104).
+    void SetComplete() noexcept { status |= 2; }
     [[nodiscard]] bool IsInPhase(uint32_t aPhaseIndex) const noexcept { return aPhaseIndex >= startPhase && aPhaseIndex <= endPhase; }
     // Whether the phase waits for this action to complete before it ends. Actions that loop or continue into the next
     // phase don't hold it back.
