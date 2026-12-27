@@ -16,4 +16,5 @@ struct RemoteAnimationComponent
     // Local ticks before which the same problem isn't logged again
     uint64_t NextQueueLogTick{0};
     uint64_t NextRefusedLogTick{0};
+    uint32_t LastLoggedIdleId{0};
 };

@@ -1035,7 +1035,20 @@ void CharacterService::OnActionEvent(const ActionEvent& acActionEvent) const noe
     {
         auto& localComponent = view.get<LocalAnimationComponent>(*itor);
 
+        // Some NPCs perform the same action every frame, e.g. trying to put away a weapon in a pose that doesn't allow it.
+        // Their copies need it now and then, not hundreds of times a second.
+        constexpr uint64_t cMinRepeatDelay = 100;
+        constexpr uint32_t cPlayerId = 0x14;
+        const auto& last = localComponent.LastProcessedAction;
+        if (acActionEvent.ActorId != cPlayerId && acActionEvent.Tick - last.Tick < cMinRepeatDelay && acActionEvent.ActionId == last.ActionId && acActionEvent.IdleId == last.IdleId &&
+            acActionEvent.TargetId == last.TargetId && acActionEvent.Type == last.Type && acActionEvent.EventName == last.EventName)
+            return;
+
+        localComponent.LastProcessedAction = acActionEvent;
         localComponent.Append(acActionEvent);
+
+        if (AnimationSystem::IsStoryIdle(Cast<Actor>(TESForm::GetById(acActionEvent.ActorId)), acActionEvent, localComponent.LastLoggedIdleId))
+            spdlog::info("Idle {} ({:X}) of local NPC {:X} sent", acActionEvent.EventName.c_str(), acActionEvent.IdleId, acActionEvent.ActorId);
 
         // More than this and the actor's copies can't play one action a frame, see AnimationSystem::Update
         constexpr uint64_t cRateWindow = 5000;
@@ -1046,7 +1059,7 @@ void CharacterService::OnActionEvent(const ActionEvent& acActionEvent) const noe
         {
             if (localComponent.RateCount >= cManyActions)
                 spdlog::warn(
-                    "Actor {:X} performed {} actions in {} ms, last {} (action {:X}, idle {:X})", acActionEvent.ActorId, localComponent.RateCount, cNow - localComponent.RateStartTick,
+                    "Actor {:X} sent {} actions in {} ms, last {} (action {:X}, idle {:X})", acActionEvent.ActorId, localComponent.RateCount, cNow - localComponent.RateStartTick,
                     acActionEvent.EventName.c_str(), acActionEvent.ActionId, acActionEvent.IdleId);
             localComponent.RateCount = 0;
             localComponent.RateStartTick = cNow;

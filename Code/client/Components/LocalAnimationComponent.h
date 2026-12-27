@@ -9,7 +9,9 @@
 struct LocalAnimationComponent
 {
     Vector<ActionEvent> Actions;
+    // The latest action that was sent
     ActionEvent LastProcessedAction;
+    uint32_t LastLoggedIdleId{0};
     // Actions performed since RateStartTick, to log actors that flood their copies
     uint32_t RateCount{0};
     uint64_t RateStartTick{0};
