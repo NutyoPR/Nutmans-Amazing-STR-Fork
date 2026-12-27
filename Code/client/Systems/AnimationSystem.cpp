@@ -20,58 +20,126 @@
 #include <Forms/TESObjectCELL.h>
 #include <Forms/TESWorldSpace.h>
 
-void AnimationSystem::Update(World& aWorld, Actor* apActor, RemoteAnimationComponent& aAnimationComponent, const uint64_t aTick) noexcept
+namespace
+{
+// Playback this far behind an action (ms) has more waiting than one a frame can clear, so it catches up
+constexpr uint64_t kMaxActionDelay = 250;
+constexpr uint32_t kMaxCatchUpActions = 16;
+// An action this far ahead of playback (ms) was stamped by another clock, e.g. a previous owner's. Waiting for its tick
+// would hold back everything behind it.
+constexpr uint64_t kMaxActionLead = 2000;
+constexpr uint64_t kLogInterval = 10000;
+
+bool IsDue(const ActionEvent& acAction, const uint64_t aTick) noexcept
+{
+    return acAction.Tick <= aTick || (aTick != 0 && acAction.Tick - aTick > kMaxActionLead);
+}
+
+void LogHeldActions(RemoteAnimationComponent& aAnimationComponent, Actor* apActor, const uint64_t aTick, const uint64_t aNow) noexcept
+{
+    constexpr size_t cManyActions = 30;
+    constexpr int64_t cLongDelay = 1000;
+
+    const auto& actions = aAnimationComponent.TimePoints;
+    if (actions.empty() || aNow < aAnimationComponent.NextQueueLogTick)
+        return;
+
+    // Replayed actions carry no tick, the ones waiting behind them do
+    const auto cOldest = std::find_if(actions.begin(), actions.end(), [](const ActionEvent& acAction) { return acAction.Tick != 0; });
+    const int64_t cDelay = cOldest != actions.end() ? static_cast<int64_t>(aTick) - static_cast<int64_t>(cOldest->Tick) : 0;
+    const bool cIsAhead = aTick != 0 && -cDelay > static_cast<int64_t>(kMaxActionLead);
+    if (actions.size() < cManyActions && (aTick == 0 || cDelay < cLongDelay) && !cIsAhead)
+        return;
+
+    aAnimationComponent.NextQueueLogTick = aNow + kLogInterval;
+    spdlog::warn(
+        "Copy {:X} has {} actions waiting, the first ({}, action {:X}, idle {:X}) {} ms late, {} to replay, playback started: {}, graph ready: {}", apActor->formID, actions.size(),
+        actions.front().EventName.c_str(), actions.front().ActionId, actions.front().IdleId, cDelay, aAnimationComponent.ReplayCount, aTick != 0, apActor->animationGraphHolder.IsReady());
+}
+
+void LogRefused(RemoteAnimationComponent& aAnimationComponent, Actor* apActor, const ActionEvent& acAction, const uint64_t aNow) noexcept
+{
+    ++aAnimationComponent.RefusedCount;
+    if (aNow < aAnimationComponent.NextRefusedLogTick)
+        return;
+
+    spdlog::info(
+        "Copy {:X} refused {} actions, last {} (action {:X}, idle {:X}, type {})", apActor->formID, aAnimationComponent.RefusedCount, acAction.EventName.c_str(), acAction.ActionId,
+        acAction.IdleId, acAction.Type);
+    aAnimationComponent.RefusedCount = 0;
+    aAnimationComponent.NextRefusedLogTick = aNow + kLogInterval;
+}
+
+void PlayFirstAction(World& aWorld, Actor* apActor, RemoteAnimationComponent& aAnimationComponent) noexcept
 {
     auto& actions = aAnimationComponent.TimePoints;
 
-    const auto it = std::begin(actions);
-    if (it != std::end(actions) && it->Tick <= aTick)
+    if (aAnimationComponent.ReplayCount > 0 && aAnimationComponent.ResetAnimationGraphForReplay)
     {
-        // Check if animation graph is ready before attempting to play animations
-        if (!apActor->animationGraphHolder.IsReady())
-        {
-            // Animation graph not ready, keep the action in queue and try again later
+        apActor->animationGraphHolder.RevertAnimationGraphManager();
+        aAnimationComponent.ResetAnimationGraphForReplay = false;
+    }
+
+    const auto& first = actions.front();
+
+    const auto actionId = first.ActionId;
+    const auto targetId = first.TargetId;
+
+    const auto pAction = Cast<BGSAction>(TESForm::GetById(actionId));
+    const auto pTarget = Cast<TESObjectREFR>(TESForm::GetById(targetId));
+
+    // An NPC goes down and gets up with its owner's health (RemoteDeathSystem), which runs the engine's code and its
+    // scripts' OnEnterBleedout. Written here, the state would skip both, and an older action would get it up again.
+    const uint32_t cOwnState = apActor->actorState.flags1;
+    const bool cKeepLifeState = !apActor->GetExtension()->IsPlayer() && (ActorState::IsEssentialDown(cOwnState) || ActorState::IsEssentialDown(first.State1));
+    apActor->actorState.flags1 = cKeepLifeState ? (first.State1 & ~ActorState::kLifeStateMask) | (cOwnState & ActorState::kLifeStateMask) : first.State1;
+    apActor->actorState.flags2 = first.State2;
+
+    apActor->LoadAnimationVariables(first.Variables);
+
+    aAnimationComponent.LastRanAction = first;
+
+    // Play the animation
+    TESActionData actionData(first.Type & 0x3, apActor, pAction, pTarget);
+    actionData.eventName = BSFixedString(first.EventName.c_str());
+    actionData.idleForm = Cast<TESIdleForm>(TESForm::GetById(first.IdleId));
+    actionData.someFlag = ((first.Type & 0x4) != 0) ? 1 : 0;
+
+    const auto result = ActorMediator::Get()->ForceAction(&actionData);
+    if (!result)
+        LogRefused(aAnimationComponent, apActor, first, aWorld.GetTick());
+    if (first.EventName.starts_with("pa_"))
+        spdlog::info("Paired animation {} of remote actor {:X} with {:X} replayed, accepted: {}", first.EventName.c_str(), apActor->formID, pTarget ? pTarget->formID : 0, result);
+
+    if (aAnimationComponent.ReplayCount > 0)
+        aAnimationComponent.ReplayCount--;
+
+    actions.pop_front();
+}
+} // namespace
+
+void AnimationSystem::Update(World& aWorld, Actor* apActor, RemoteAnimationComponent& aAnimationComponent, const uint64_t aTick) noexcept
+{
+    const auto& actions = aAnimationComponent.TimePoints;
+
+    LogHeldActions(aAnimationComponent, apActor, aTick, aWorld.GetTick());
+
+    for (uint32_t played = 0; played < kMaxCatchUpActions && !actions.empty(); ++played)
+    {
+        const ActionEvent& cFirst = actions.front();
+        if (!IsDue(cFirst, aTick))
             return;
-        }
-        if (aAnimationComponent.ReplayCount > 0 && aAnimationComponent.ResetAnimationGraphForReplay)
-        {
-            apActor->animationGraphHolder.RevertAnimationGraphManager();
-            aAnimationComponent.ResetAnimationGraphForReplay = false;
-        }
 
-        const auto& first = *it;
+        // One action a frame. The owner can perform more than that (it runs at a higher frame rate, or something keeps
+        // retrying an idle), and the copy would fall further behind with every frame.
+        if (played > 0 && (aAnimationComponent.ReplayCount > 0 || cFirst.Tick + kMaxActionDelay > aTick))
+            return;
 
-        const auto actionId = first.ActionId;
-        const auto targetId = first.TargetId;
+        // Animation graph not ready, keep the actions in queue and try again later
+        if (!apActor->animationGraphHolder.IsReady())
+            return;
 
-        const auto pAction = Cast<BGSAction>(TESForm::GetById(actionId));
-        const auto pTarget = Cast<TESObjectREFR>(TESForm::GetById(targetId));
-
-        // An NPC goes down and gets up with its owner's health (RemoteDeathSystem), which runs the engine's code and its
-        // scripts' OnEnterBleedout. Written here, the state would skip both, and an older action would get it up again.
-        const uint32_t cOwnState = apActor->actorState.flags1;
-        const bool cKeepLifeState = !apActor->GetExtension()->IsPlayer() && (ActorState::IsEssentialDown(cOwnState) || ActorState::IsEssentialDown(first.State1));
-        apActor->actorState.flags1 = cKeepLifeState ? (first.State1 & ~ActorState::kLifeStateMask) | (cOwnState & ActorState::kLifeStateMask) : first.State1;
-        apActor->actorState.flags2 = first.State2;
-
-        apActor->LoadAnimationVariables(first.Variables);
-
-        aAnimationComponent.LastRanAction = first;
-
-        // Play the animation
-        TESActionData actionData(first.Type & 0x3, apActor, pAction, pTarget);
-        actionData.eventName = BSFixedString(first.EventName.c_str());
-        actionData.idleForm = Cast<TESIdleForm>(TESForm::GetById(first.IdleId));
-        actionData.someFlag = ((first.Type & 0x4) != 0) ? 1 : 0;
-
-        const auto result = ActorMediator::Get()->ForceAction(&actionData);
-        if (first.EventName.starts_with("pa_"))
-            spdlog::info("Paired animation {} of remote actor {:X} with {:X} replayed, accepted: {}", first.EventName.c_str(), apActor->formID, pTarget ? pTarget->formID : 0, result);
-
-        if (aAnimationComponent.ReplayCount > 0)
-            aAnimationComponent.ReplayCount--;
-
-        actions.pop_front();
+        PlayFirstAction(aWorld, apActor, aAnimationComponent);
     }
 }
 
