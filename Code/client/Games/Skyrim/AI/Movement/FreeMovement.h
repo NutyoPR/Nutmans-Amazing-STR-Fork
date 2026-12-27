@@ -1,5 +1,7 @@
 #pragma once
 
+#include <optional>
+
 struct InputEvent;
 
 /**
@@ -22,7 +24,15 @@ namespace FreeMovement
 // The frame's input events, before the game handles them.
 void OnInput(const InputEvent* apEvents) noexcept;
 
-// Allowed from the next input update on, within aRadius of (aX, aY). Safe from any thread.
-void Allow(float aX, float aY, float aRadius) noexcept;
+// A circle on the ground the player can't walk out of.
+struct Area
+{
+    float X{};
+    float Y{};
+    float Radius{};
+};
+
+// Allowed from the next input update on, inside acArea and, if given, also inside acNear. Safe from any thread.
+void Allow(const Area& acArea, const std::optional<Area>& acNear) noexcept;
 void Disallow() noexcept;
 } // namespace FreeMovement

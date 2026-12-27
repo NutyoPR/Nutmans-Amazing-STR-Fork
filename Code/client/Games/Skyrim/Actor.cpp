@@ -40,6 +40,7 @@
 #include <Games/TES.h>
 #include <World.h>
 #include <Services/CharacterService.h>
+#include <Services/CutsceneService.h>
 #include <Services/PapyrusService.h>
 
 #include <Forms/ActorValueInfo.h>
@@ -1942,7 +1943,10 @@ bool TP_MAKE_THISCALL(HookSetDialogueWithPlayer, Actor, bool aStart, bool aForce
         }
     }
 
-    return TiltedPhoques::ThisCall(RealSetDialogueWithPlayer, apThis, aStart, aForceGreet, apTopic);
+    const bool cResult = TiltedPhoques::ThisCall(RealSetDialogueWithPlayer, apThis, aStart, aForceGreet, apTopic);
+    if (aStart && cResult)
+        World::Get().ctx().at<CutsceneService>().OnConversationStart(aForceGreet ? apThis->formID : 0);
+    return cResult;
 }
 
 // Papyrus Actor.SetOutfit. The old outfit's items leave through RemoveItem and the new ones are equipped, both synced,
