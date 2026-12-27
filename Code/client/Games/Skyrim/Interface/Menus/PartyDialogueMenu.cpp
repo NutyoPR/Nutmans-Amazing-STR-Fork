@@ -116,33 +116,14 @@ void ProcessCallback(FxDelegateHandler::CallbackProcessor* apProcessor, const ch
     ReleaseGString(name);
 }
 
-// GFx event types and key code, see above.
-constexpr uint32_t kGfxKeyDown = 5;
-constexpr uint32_t kGfxKeyUp = 6;
 constexpr uint32_t kGfxKeyTab = 9;
-
-// What UI message 6 carries: BSUIScaleformData, the GFx event at +0x10.
-struct ScaleformMessageData
-{
-    void* vtable;
-    uint64_t unk08;
-    const uint32_t* pEvent;
-};
-static_assert(offsetof(ScaleformMessageData, pEvent) == 0x10);
 
 // Cancel, which would close the menu, pressed (aDown) or released. The movie never gets it: the member steps out for a
 // few seconds instead, see PartyDialogueMember::OnStepOut.
 bool IsCloseKey(const UIMessage& acMessage, bool& aDown) noexcept
 {
-    if (acMessage.eType != UIMessage::kScaleformEvent || !acMessage.data)
-        return false;
-
-    const uint32_t* pEvent = static_cast<const ScaleformMessageData*>(acMessage.data)->pEvent;
-    if (!pEvent || (pEvent[0] != kGfxKeyDown && pEvent[0] != kGfxKeyUp))
-        return false;
-
-    aDown = pEvent[0] == kGfxKeyDown;
-    return pEvent[1] == kGfxKeyTab;
+    uint32_t key = 0;
+    return GameDialogueMenu::GetKeyEvent(acMessage, key, aDown) && key == kGfxKeyTab;
 }
 
 PartyDialogueMember& GetMember() noexcept
@@ -328,6 +309,9 @@ UI_MESSAGE_RESULTS PartyDialogueMenu::ProcessMessage(UIMessage& aMessage)
             GetMember().OnStepOut();
         return UI_MESSAGE_RESULTS::kHandled;
     }
+
+    if (GameDialogueMenu::IsWalkingKey(aMessage))
+        return UI_MESSAGE_RESULTS::kHandled;
 
     return GetBase<UI_MESSAGE_RESULTS(IMenu*, UIMessage&)>(4)(this, aMessage);
 }

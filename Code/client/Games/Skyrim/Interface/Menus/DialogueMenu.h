@@ -2,6 +2,8 @@
 
 #include <Interface/IMenu.h>
 
+struct UIMessage;
+
 /**
  * @brief Engine glue for the game's own dialogue menu ("Dialogue Menu"), and for the movie both it and
  * PartyDialogueMenu show.
@@ -41,6 +43,11 @@ bool PlaySkip() noexcept;
 inline constexpr double kLineClickDelay = 100.0;
 inline constexpr double kListClickDelay = 400.0;
 void SetClickDelay(void* apMovieView, double aDelay) noexcept;
+
+// The key a message presses (aDown) or releases in the movie. False if it's no key.
+bool GetKeyEvent(const UIMessage& acMessage, uint32_t& aKey, bool& aDown) noexcept;
+// A key that would move the selection, but is walking the player instead (see FreeMovement).
+[[nodiscard]] bool IsWalkingKey(const UIMessage& acMessage) noexcept;
 
 // Makes the open menu accept a click again (it takes one per line), see kNotifyVoiceReady.
 void AllowClick() noexcept;

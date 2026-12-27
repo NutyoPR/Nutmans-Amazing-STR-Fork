@@ -1,5 +1,6 @@
 
 #include "AI/Movement/PlayerControls.h"
+#include "AI/Movement/FreeMovement.h"
 
 #include <Games/Skyrim/Interface/UI.h>
 
@@ -54,9 +55,11 @@ static uint32_t TP_MAKE_THISCALL(HookProcessInputEvent, PlayerControls, InputEve
     if (pUI && UI::ShouldUnpauseMenus() && pUI->IsUnpausedMenuOpen())
     {
         InputEvent* pNoEvents = nullptr;
+        FreeMovement::OnInput(nullptr);
         return TiltedPhoques::ThisCall(RealProcessInputEvent, apThis, &pNoEvents, apSource);
     }
 
+    FreeMovement::OnInput(apEvents ? *apEvents : nullptr);
     return TiltedPhoques::ThisCall(RealProcessInputEvent, apThis, apEvents, apSource);
 }
 
