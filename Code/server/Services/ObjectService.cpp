@@ -108,9 +108,13 @@ void ObjectService::OnActivate(const PacketEvent<ActivateRequest>& acMessage) co
     notifyActivate.ActivatorId = acMessage.Packet.ActivatorId;
     notifyActivate.PreActivationOpenState = acMessage.Packet.PreActivationOpenState;
 
+    // Only for what players do themselves, not for their NPCs
+    const auto character = acMessage.pPlayer->GetCharacter();
+    notifyActivate.CatchUp = acMessage.Packet.CatchUp && character && World::ToInteger(*character) == acMessage.Packet.ActivatorId;
+
     for (auto pPlayer : m_world.GetPlayerManager())
     {
-        if (pPlayer != acMessage.pPlayer && pPlayer->GetCellComponent().Cell == acMessage.Packet.CellId)
+        if (pPlayer != acMessage.pPlayer && (notifyActivate.CatchUp || pPlayer->GetCellComponent().Cell == acMessage.Packet.CellId))
         {
             pPlayer->Send(notifyActivate);
         }
@@ -146,12 +150,9 @@ void ObjectService::OnLockChange(const PacketEvent<LockChangeRequest>& acMessage
         if (pPlayer == acMessage.pPlayer)
             continue;
 
-        const auto& senderCell = acMessage.pPlayer->GetCellComponent();
-        const auto& recipientCell = pPlayer->GetCellComponent();
-        // Exterior references can be loaded by players in neighboring cells.
-        const bool cNearbyExterior = !senderCell.IsInInteriorCell() && !recipientCell.IsInInteriorCell() && senderCell.IsInRange(recipientCell, false);
-        if (recipientCell.Cell == acMessage.Packet.CellId || cNearbyExterior)
-            pPlayer->Send(notifyLockChange);
+        // Everyone gets it: the door can be in memory for players in other cells, such as a shop door seen from the
+        // other side. Clients that don't have the reference skip it.
+        pPlayer->Send(notifyLockChange);
     }
 }
 

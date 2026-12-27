@@ -12,10 +12,19 @@
 
 TiltedEvolution is a framework created to enable multiplayer in Bethesda games, currently supporting **Skyrim Special Edition**.
 
-## v1.8.7-18 playtest
-This build (tag `v1.8.7-18`, from the `API-playtest` branch) is a community playtest build of this fork. It is not an official Skyrim Together release. The first section below lists the changes compared to `v1.8.7-17`. The changes in -17 and the features and fixes from earlier playtests follow after it. Please report anything that misbehaves, ideally with two or more players and the client and server logs. The server and every client need the same full version: the server list only offers *Join* on an exact match.
+## v1.8.7-19 playtest
+This build (tag `v1.8.7-19`, from the `API-playtest` branch) is a community playtest build of this fork. It is not an official Skyrim Together release. The first section below lists the changes compared to `v1.8.7-18`. The changes in -18 and -17 and the features and fixes from earlier playtests follow after it. Please report anything that misbehaves, ideally with two or more players and the client and server logs. The server and every client need the same full version: the server list only offers *Join* on an exact match.
 
-### Changes since v1.8.7-17
+### Changes since v1.8.7-18
+#### Doors, locks and levers
+- A door or lever a player uses now reaches every player. Players in another cell see the change once they enter that cell. Load doors, doors wired to traps and most levers are left out (upstream #969).
+- Locking or unlocking a door now also reaches players in other cells, who used to keep seeing the old lock state (upstream #966).
+
+#### Crash fixes
+- Remote updates (AI packages, spell casts, interrupted casts and weapon state) for an actor that is no longer loaded on your game are skipped. These used to crash the game (upstream #967).
+- A spell effect that two of the game's threads remove at the same moment is now only deleted once. This crashed the game on a job thread, for example right after a sneak power attack kill with Precision.
+
+### Changes in v1.8.7-18
 #### NPCs, encounters and quests
 - **Duplicated world encounters**: when every player's game spawns the same random encounter (runtime NPCs such as bandits, dragons or the Black Book's wanderers), the server now hands later players the NPC it already has instead of creating another one. Players who leave and come back are matched to the same NPC again. `Gameplay:bAdoptMatchingRuntimeNpcs` (default `true`) turns this off.
 - A player who is behind in the main quest no longer brings back objectives of Dragon Rising or The Way of the Voice for players who are further along, for example near Riverwood. Only the main quest and run-once quests are guarded, and only for stages a player already reached, so repeatable guild and DLC quests start over as before.

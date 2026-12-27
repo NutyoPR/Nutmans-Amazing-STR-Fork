@@ -50,8 +50,24 @@ private:
 
     entt::entity CreateObjectEntity(const uint32_t acFormId, const uint32_t acServerId) noexcept;
 
+    // A door or lever that another player used, waiting for both of us to be in its cell
+    struct PendingActivation
+    {
+        uint32_t ObjectId;
+        uint32_t ActivatorId;
+        uint8_t OpenState;
+    };
+
+    bool CancelPendingActivation(uint32_t aObjectId) noexcept;
+    void AddPendingActivation(const NotifyActivate& acMessage, uint32_t aObjectId) noexcept;
+    void RunPendingActivations() noexcept;
+
     World& m_world;
     TransportService& m_transport;
+
+    Vector<PendingActivation> m_pendingActivations{};
+    std::chrono::steady_clock::time_point m_nextPendingCheck{};
+    std::chrono::steady_clock::time_point m_nextLeverPull{};
 
     entt::scoped_connection m_disconnectedConnection;
     entt::scoped_connection m_cellChangeConnection;
