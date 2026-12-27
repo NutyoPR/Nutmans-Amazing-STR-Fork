@@ -513,6 +513,20 @@ void ActorValueService::OnActorMaxValueChanges(const NotifyActorMaxValueChanges&
 
         spdlog::debug("Actor max value update, server ID: {:X}, key: {}, value: {}", acMessage.Id, key, value);
 
+        // The maximum carries the current health along with it, but the owner's current health arrived just before this. A
+        // boss whose new race has less health would end up with a sliver of it. When the maximum drops, make room first, so
+        // the health never touches zero in between.
+        const float cHealth = pActor->GetActorValue(ActorValueInfo::kHealth);
+        if (key == ActorValueInfo::kHealth && cHealth > 0.f && pActor->GetExtension()->IsRemote() && !pActor->IsDead())
+        {
+            const float cDrop = pActor->GetActorPermanentValue(key) - value;
+            if (cDrop > 0.f)
+                pActor->ForceActorValue(ActorValueOwner::ForceMode::DAMAGE, key, cHealth + cDrop);
+            pActor->ForceActorValue(ActorValueOwner::ForceMode::PERMANENT, key, value);
+            pActor->ForceActorValue(ActorValueOwner::ForceMode::DAMAGE, key, cHealth);
+            continue;
+        }
+
         pActor->ForceActorValue(ActorValueOwner::ForceMode::PERMANENT, key, value);
     }
 }
