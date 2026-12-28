@@ -213,6 +213,14 @@ void CutsceneService::UpdateMember() noexcept
     if (!m_leaderScene.FormId)
         return;
 
+    // Someone else leads now and reports their own scene, nobody will say that this one is over.
+    if (m_leaderScene.PlayerId != m_world.GetPartyService().GetLeaderPlayerId())
+    {
+        spdlog::info("[Cutscene] The party has a new leader, no longer following scene {:X}", m_leaderScene.FormId);
+        m_leaderScene = {};
+        return;
+    }
+
     PlayerCharacter* pPlayer = PlayerCharacter::Get();
     BGSScene* pScene = pPlayer->GetCurrentScene();
     const bool cIsOver = m_leaderScene.Phase == CutsceneStateRequest::kSceneOver;
@@ -435,9 +443,9 @@ void CutsceneService::ShowParty() noexcept
 
 void CutsceneService::ShowCopy(const uint32_t aFormId, const HiddenCopy& acCopy) noexcept
 {
-    // Gone if that player left meanwhile.
+    // Gone if that player left meanwhile, and the game may have given the id to someone else.
     Actor* pActor = Cast<Actor>(TESForm::GetById(aFormId));
-    if (!pActor)
+    if (!pActor || !pActor->GetExtension()->IsRemotePlayer())
         return;
 
     if (NiNode* pNode = pActor->GetNiNode(); pNode && acCopy.Drawn)
