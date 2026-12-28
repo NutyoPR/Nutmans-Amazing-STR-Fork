@@ -54,9 +54,10 @@ struct PlaybackClock
     static constexpr size_t cAverageGaps = 16;
     // Fewer gaps notice the owner sending less often sooner, before playback runs out of snapshots
     static constexpr size_t cRecentGaps = 4;
-    // Playback waits for all but the latest 20% of snapshots, the actor briefly extrapolates over those instead. Most of them
-    // still make it, because the snapshot interval is part of the delay too.
-    static constexpr double cJitterPercentile = 0.8;
+    // Playback waits for all but the latest 10% of snapshots, the actor briefly extrapolates over those instead. Most of them
+    // still make it, because the snapshot interval is part of the delay too. Waiting for fewer makes actors jump on
+    // connections that stall now and then.
+    static constexpr double cJitterPercentile = 0.9;
     // Extra delay for small variations the estimates miss, like uneven frame times
     static constexpr double cSafetyMargin = 8.0;
     // A floor for safety, the snapshot interval alone is already longer

@@ -157,7 +157,7 @@ TEST_CASE("Playback clock", "[client.playback_clock]")
         for (uint64_t i = 0; i < 180; ++i)
         {
             const uint64_t cCaptureTick = i * 17;
-            clock.AddSample(static_cast<double>(cCaptureTick) + (i % 10 == 0 ? 80.0 : 20.0), cCaptureTick);
+            clock.AddSample(static_cast<double>(cCaptureTick) + (i % 20 == 0 ? 80.0 : 20.0), cCaptureTick);
         }
 
         REQUIRE(clock.GetJitter() < 1.0);
