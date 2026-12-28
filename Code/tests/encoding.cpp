@@ -21,6 +21,9 @@
 #include <TiltedCore/Math.hpp>
 #include <TiltedCore/Platform.hpp>
 
+#include <cmath>
+#include <limits>
+
 using namespace TiltedPhoques;
 
 TEST_CASE("Encoding factory", "[encoding.factory]")
@@ -328,6 +331,41 @@ TEST_CASE("Static structures", "[encoding.static]")
 
             REQUIRE(sendObjects == recvObjects);
         }
+    }
+
+    GIVEN("Vector3_NetQuantize keeps a walking actor's speed even")
+    {
+        const auto roundTrip = [](const glm::vec3& acPosition)
+        {
+            Vector3_NetQuantize sent, received;
+            sent = acPosition;
+
+            Buffer buff(1000);
+            Buffer::Writer writer(&buff);
+            sent.Serialize(writer);
+            REQUIRE(writer.Size() == 9);
+
+            Buffer::Reader reader(&buff);
+            received.Deserialize(reader);
+            return glm::vec3(received);
+        };
+
+        // 80 units a second, 60 snapshots a second
+        constexpr float cStep = 80.f / 60.f;
+        for (int i = 0; i < 1000; ++i)
+        {
+            // Through zero, where cutting off the fraction would round the other way
+            const float cPosition = -600.f + cStep * static_cast<float>(i);
+            const float cShownStep = roundTrip({cPosition + cStep, 0.f, 0.f}).x - roundTrip({cPosition, 0.f, 0.f}).x;
+            REQUIRE(std::abs(cShownStep - cStep) <= 0.126f);
+        }
+
+        const glm::vec3 cFar = roundTrip({233472.1f, -233472.1f, 5e9f});
+        REQUIRE(std::abs(cFar.x - 233472.1f) <= 0.07f);
+        REQUIRE(std::abs(cFar.y + 233472.1f) <= 0.07f);
+        // Held at the edge, not wrapped around to the other side of the world
+        REQUIRE(cFar.z > 1000000.f);
+        REQUIRE(roundTrip({std::numeric_limits<float>::quiet_NaN(), 0.f, 0.f}).x == 0.f);
     }
 
     GIVEN("Vector2_NetQuantize")
