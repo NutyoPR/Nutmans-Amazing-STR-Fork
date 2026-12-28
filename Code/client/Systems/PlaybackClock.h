@@ -49,10 +49,15 @@ struct PlaybackClock
     static constexpr size_t cMaxSamples = 224;
     // Assumed until two snapshots have arrived, as slow as the lowest rate in MovementRate
     static constexpr double cDefaultSnapshotInterval = 100.0;
-    // How many of the newest gaps between snapshots are checked for the owner sending less often
+    // The snapshot interval is the average of this many of the newest gaps between snapshots. Few enough to follow an owner
+    // that starts sending more often, e.g. for an NPC entering combat.
+    static constexpr size_t cAverageGaps = 16;
+    // Fewer gaps notice the owner sending less often sooner, before playback runs out of snapshots
     static constexpr size_t cRecentGaps = 4;
-    // Playback waits for all but the latest 5% of snapshots, the actor briefly extrapolates over those instead
-    static constexpr double cJitterPercentile = 0.95;
+    // Playback waits for all but the latest 10% of snapshots, the actor briefly extrapolates over those instead. Most of them
+    // still make it, because the snapshot interval is part of the delay too. Waiting for fewer makes actors jump on
+    // connections that stall now and then.
+    static constexpr double cJitterPercentile = 0.9;
     // Extra delay for small variations the estimates miss, like uneven frame times
     static constexpr double cSafetyMargin = 8.0;
     // A floor for safety, the snapshot interval alone is already longer

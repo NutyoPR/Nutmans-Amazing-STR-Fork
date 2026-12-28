@@ -151,6 +151,18 @@ TEST_CASE("Playback clock", "[client.playback_clock]")
         REQUIRE(static_cast<double>(result.StarvedFrames) < 0.05 * static_cast<double>(result.Frames));
     }
 
+    SECTION("A few very late snapshots do not hold back everything else")
+    {
+        PlaybackClock clock;
+        for (uint64_t i = 0; i < 180; ++i)
+        {
+            const uint64_t cCaptureTick = i * 17;
+            clock.AddSample(static_cast<double>(cCaptureTick) + (i % 20 == 0 ? 80.0 : 20.0), cCaptureTick);
+        }
+
+        REQUIRE(clock.GetJitter() < 1.0);
+    }
+
     SECTION("Plays low rate actors further behind instead of starving them")
     {
         NetworkConditions conditions;
@@ -174,6 +186,20 @@ TEST_CASE("Playback clock", "[client.playback_clock]")
         REQUIRE(result.IsAlwaysSmooth);
         // Only the first longer gaps can't be foreseen, the window average alone would starve for seconds
         REQUIRE(result.StarvedFrames < 25);
+    }
+
+    SECTION("Quickly plays closer when the owner starts sending more often")
+    {
+        PlaybackClock clock;
+        uint64_t captureTick = 0;
+        for (; captureTick < 3000; captureTick += 100)
+            clock.AddSample(static_cast<double>(captureTick) + 20.0, captureTick);
+        REQUIRE(clock.GetSnapshotInterval() == Approx(100.0));
+
+        // A third of a second at 60 per second
+        for (const uint64_t cEnd = captureTick + 340; captureTick < cEnd; captureTick += 17)
+            clock.AddSample(static_cast<double>(captureTick) + 20.0, captureTick);
+        REQUIRE(clock.GetSnapshotInterval() == Approx(17.0));
     }
 
     SECTION("Keeps up with a 60 fps owner whose frame times vary")
