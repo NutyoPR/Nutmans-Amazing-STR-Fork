@@ -144,6 +144,13 @@ DialogueService::ConversationVerdict DialogueService::CheckPendingTalk(const uin
 
 void DialogueService::DecidePendingTalk(const uint32_t aFormId) noexcept
 {
+    {
+        std::scoped_lock lock(m_pendingTalkMutex);
+        // The player talked to someone else meanwhile.
+        if (m_pendingTalk.FormId != aFormId || m_pendingTalk.Decision != PendingTalk::State::kDeciding)
+            return;
+    }
+
     auto& partyDialogue = m_world.GetPartyDialogueService().GetMember();
     auto* pSpeaker = Cast<Actor>(TESForm::GetById(aFormId));
     // Read before moving it: the engine retries a queued talk itself, a direct one was refused for good.
@@ -168,7 +175,14 @@ void DialogueService::DecidePendingTalk(const uint32_t aFormId) noexcept
 
     // Only the refused call again: activating the NPC a second time would run its OnActivate scripts twice.
     if (!cMove && !cQueued && pSpeaker)
+    {
         pSpeaker->StartDialogueWithPlayer();
+
+        // The next press asks again, the leader may be near by then. Unless the engine queued this one: it retries it.
+        std::scoped_lock lock(m_pendingTalkMutex);
+        if (m_pendingTalk.FormId == aFormId && !IsQueuedTalk(pSpeaker))
+            m_pendingTalk = {};
+    }
 }
 
 void DialogueService::CancelQueuedTalk(const Actor* apSpeaker) noexcept
@@ -176,12 +190,19 @@ void DialogueService::CancelQueuedTalk(const Actor* apSpeaker) noexcept
     // What the engine's AI update (140704c70, ID 39637) does when it drops a player's queued talk: hide the dialogue
     // menu opened for it (140704df1 calls 14098e450, ID 52856), clear the menu's open flag (MenuTopicManager +0xB1),
     // then the pending greet. It runs on this same thread, inside the start the engine is retrying.
-    using THideDialogueMenu = void();
-    POINTER_SKYRIMSE(THideDialogueMenu, s_hideDialogueMenu, 52856);
-    s_hideDialogueMenu.Get()();
+    //
+    // The menu is left alone while the player talks to someone else (a vendor, say): the engine also retries a queued talk
+    // then, and hiding the menu would end that conversation.
+    MenuTopicManager* pManager = MenuTopicManager::Get();
+    if (!pManager || !pManager->menuOpen || !pManager->speaker || pManager->IsCurrentSpeaker(apSpeaker->GetHandle()))
+    {
+        using THideDialogueMenu = void();
+        POINTER_SKYRIMSE(THideDialogueMenu, s_hideDialogueMenu, 52856);
+        s_hideDialogueMenu.Get()();
 
-    if (MenuTopicManager* pManager = MenuTopicManager::Get())
-        pManager->menuOpen = false;
+        if (pManager)
+            pManager->menuOpen = false;
+    }
 
     if (const AIProcess* pProcess = apSpeaker->currentProcess; pProcess && pProcess->high)
         pProcess->high->greetPending = false;
