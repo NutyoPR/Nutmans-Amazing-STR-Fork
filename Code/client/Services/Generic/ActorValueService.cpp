@@ -320,15 +320,7 @@ void ActorValueService::RunDownedHealthUpdates() noexcept
 
 void ActorValueService::RunDeathStateUpdates() noexcept
 {
-    static std::chrono::steady_clock::time_point lastSendTimePoint;
-    constexpr auto cDelayBetweenUpdates = 250ms;
-
-    const auto now = std::chrono::steady_clock::now();
-    if (now - lastSendTimePoint < cDelayBetweenUpdates)
-        return;
-
-    lastSendTimePoint = now;
-
+    // Every frame, so copies fall with the hit that killed the actor. Only a change is sent.
     auto localView = m_world.view<FormIdComponent, LocalComponent>();
 
     for (auto entity : localView)

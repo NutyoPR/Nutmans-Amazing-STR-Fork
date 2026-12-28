@@ -31,7 +31,7 @@ struct Actor;
  * need to be synced immediately.
  *
  * This service is also responsible for syncing the death states of individual actors.
- * The death state is perdiocally checked and compared to cached death states.
+ * Every frame, the death state is compared to the one that was last sent.
  */
 struct ActorValueService
 {
