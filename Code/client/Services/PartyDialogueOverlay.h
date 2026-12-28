@@ -64,6 +64,7 @@ struct PartyDialogueOverlay
         int32_t Picked{-1};
         // A line is playing, whether or not its subtitle shows.
         bool LineUp{};
+        uint32_t TurnSeq{};
         // The options' topic indices, in the list's order.
         Vector<uint32_t> Topics{};
         // In the party's order. Empty when nobody else takes part.
@@ -84,8 +85,8 @@ struct PartyDialogueOverlay
     [[nodiscard]] bool HasState() const noexcept { return m_hasState; }
     // Every update while apMovieView's menu is up. Does nothing without a state.
     void Update(void* apMovieView, double aDelta) noexcept;
-    // Plays an option on the menu as a click would (its animation), if its list is still up; the game plays the topic
-    // itself.
+    // Plays an option on the menu as a click would (its animation), if its list is still up, or once it has finished
+    // sliding in; the game plays the topic itself.
     void Play(void* apMovieView, uint32_t aTopicIndex) noexcept;
     // The menu is gone, or about to be.
     void Reset() noexcept;
@@ -176,6 +177,7 @@ private:
     struct Pen;
 
     void OnMenuClick(const GFxFunctionHandler::Params& acParams) noexcept;
+    void PlayPending(const DialogueMovie& acMovie) noexcept;
     void MarkActive() noexcept;
     // The option the menu's selection is on, or -1.
     [[nodiscard]] int32_t ReadSelectedTopic(const DialogueMovie& acMovie) const noexcept;
@@ -212,6 +214,8 @@ private:
     String m_optionAlign{};
     // The pick the menu shows, -1 for none.
     int32_t m_shownPick{-1};
+    // The option Play still has to play on the menu.
+    std::optional<uint32_t> m_pendingPlay{};
 
     // This player: the option they're on as last reported, and when they last did something.
     std::optional<int32_t> m_hover{};

@@ -38,7 +38,7 @@ void DebugService::DrawPartyDialogueView()
 
     ImGui::Text("Role: %s   Party menu: %s", service.GetRoleName(), service.GetMember().IsMenuOpen() ? "open" : "closed");
     if (ImGui::Button("Write state to log"))
-        service.LogState();
+        m_world.GetRunner().Queue([&service]() { service.LogState(); });
 
     if (ImGui::CollapsingHeader("Conversation", ImGuiTreeNodeFlags_DefaultOpen))
     {

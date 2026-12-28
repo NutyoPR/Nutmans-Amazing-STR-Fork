@@ -55,6 +55,8 @@ constexpr const char* kSubtitle = DIALOGUE_MENU ".SubtitleText";
 constexpr int32_t kShowGreeting = 0;
 constexpr int32_t kTopicListShown = 1;
 constexpr int32_t kTopicClicked = 2;
+// The list is sliding in; its timeline sets kTopicListShown at the end.
+constexpr int32_t kTransitioning = 3;
 
 constexpr uint32_t kWhite = 0xF2EEE6;
 constexpr uint32_t kGrey = 0x77736C;
@@ -204,6 +206,7 @@ PartyDialogueOverlay::PartyDialogueOverlay(World& aWorld, Listener& aListener) n
 PartyDialogueOverlay::State PartyDialogueOverlay::MakeState(World& aWorld, const DialogueSnapshot& acSnapshot, const uint32_t aLeaderId, const uint32_t aLocalId) noexcept
 {
     State state{};
+    state.TurnSeq = acSnapshot.TurnSeq;
     for (const auto& cTopic : acSnapshot.Topics)
         state.Topics.push_back(cTopic.Index);
     state.Picked = acSnapshot.PickShown ? acSnapshot.PickedIndex : -1;
@@ -240,6 +243,9 @@ PartyDialogueOverlay::State PartyDialogueOverlay::MakeState(World& aWorld, const
 
 void PartyDialogueOverlay::SetState(State aState) noexcept
 {
+    // The next list is no place for the last one's pick.
+    if (aState.TurnSeq != m_state.TurnSeq)
+        m_pendingPlay.reset();
     m_state = std::move(aState);
     m_hasState = true;
 }
@@ -254,6 +260,7 @@ void PartyDialogueOverlay::Reset() noexcept
     m_optionSize = 0.f;
     m_optionAlign.clear();
     m_shownPick = -1;
+    m_pendingPlay.reset();
     m_hover.reset();
     m_idle = false;
     m_tags.clear();
@@ -286,6 +293,7 @@ void PartyDialogueOverlay::Update(void* apMovieView, const double aDelta) noexce
         return;
 
     PrepareMovie(cMovie);
+    PlayPending(cMovie);
 
     const int32_t cState = static_cast<int32_t>(*cMenuState);
     const bool cListShown = cState == kTopicListShown;
@@ -480,25 +488,46 @@ void PartyDialogueOverlay::Play(void* apMovieView, const uint32_t aTopicIndex) n
     m_state.Picked = -1;
     m_state.Voting = false;
     m_shownPick = -1;
+    m_pendingPlay = aTopicIndex;
+    PlayPending(DialogueMovie(apMovieView));
+}
 
-    // Not on a list that's gone: the player's own click already did this.
-    const DialogueMovie cMovie(apMovieView);
-    if (cMovie.GetNumber(kMenuState) != static_cast<double>(kTopicListShown))
+void PartyDialogueOverlay::PlayPending(const DialogueMovie& acMovie) noexcept
+{
+    if (!m_pendingPlay)
         return;
 
-    cMovie.Invoke(kListSelectTopic, static_cast<double>(aTopicIndex));
-    if (ReadSelectedTopic(cMovie) != static_cast<int32_t>(aTopicIndex))
+    // The leader can click while this menu's list still slides in. Dropping the pick then left the list up during the
+    // next line, and the player's next click went to it.
+    const int32_t cState = static_cast<int32_t>(acMovie.GetNumber(kMenuState).value_or(-1.0));
+    if (cState == kTransitioning)
         return;
+
+    const uint32_t cTopicIndex = *std::exchange(m_pendingPlay, std::nullopt);
+    if (cState != kTopicListShown)
+    {
+        // kTopicClicked: the player's own click already did this.
+        if (cState != kTopicClicked)
+            spdlog::warn("[PartyDialogue] Turn {}: topic {} not played on the menu, its list isn't up (state {})", m_state.TurnSeq, cTopicIndex, cState);
+        return;
+    }
+
+    acMovie.Invoke(kListSelectTopic, static_cast<double>(cTopicIndex));
+    if (const int32_t cSelected = ReadSelectedTopic(acMovie); cSelected != static_cast<int32_t>(cTopicIndex))
+    {
+        spdlog::warn("[PartyDialogue] Turn {}: topic {} not played on the menu, it selected {}", m_state.TurnSeq, cTopicIndex, cSelected);
+        return;
+    }
 
     // What DialogueMenu.onSelectionClick does to the menu, without its TopicClicked call.
-    const String cText = cMovie.GetText(Path(kList, "selectedEntry.text"));
-    cMovie.SetNumber(kMenuState, kTopicClicked);
-    cMovie.Invoke(kHolderPlay, "topicClicked");
-    cMovie.SetBool(kCopyVisible, true);
-    cMovie.Invoke(kCopySetText, cText.c_str());
+    const String cText = acMovie.GetText(Path(kList, "selectedEntry.text"));
+    acMovie.SetNumber(kMenuState, kTopicClicked);
+    acMovie.Invoke(kHolderPlay, "topicClicked");
+    acMovie.SetBool(kCopyVisible, true);
+    acMovie.Invoke(kCopySetText, cText.c_str());
     // As the menu's own click places the copy; a list without that clip keeps it where it is.
-    if (const auto cMiddleY = cMovie.GetNumber(kListMiddleY))
-        cMovie.SetNumber(kCopyTextY, 6.25 - (cMovie.GetNumber(kCopyY).value_or(0.0) - cMovie.GetNumber(kListY).value_or(0.0) - *cMiddleY));
+    if (const auto cMiddleY = acMovie.GetNumber(kListMiddleY))
+        acMovie.SetNumber(kCopyTextY, 6.25 - (acMovie.GetNumber(kCopyY).value_or(0.0) - acMovie.GetNumber(kListY).value_or(0.0) - *cMiddleY));
 }
 
 void PartyDialogueOverlay::UpdateTags(Frame& aFrame, const bool aListUp, const double aDelta) noexcept

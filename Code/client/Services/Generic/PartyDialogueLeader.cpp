@@ -251,7 +251,10 @@ bool PartyDialogueLeader::OnTopicClicked(const uint32_t aTopicIndex, uint32_t& a
         CloseTurnLocked();
         // The members' menus play the click too.
         if (m_snapshot.Participants.size() > 1)
+        {
             SettlePickLocked(aTopicIndex, false, false);
+            spdlog::info("[PartyDialogue] Turn {}: leader picked the only topic, playing it", m_snapshot.TurnSeq);
+        }
         return true;
     }
 
@@ -468,6 +471,10 @@ void PartyDialogueLeader::OnIdle(const bool aIdle) noexcept
 
 void PartyDialogueLeader::SetHoverLocked(const uint32_t aPlayerId, const uint32_t aTopicIndex) noexcept
 {
+    // Nothing left to choose until the next list, which starts without hovers.
+    if (m_turnClosed)
+        return;
+
     const auto cIt = m_hovers.find(aPlayerId);
     if ((cIt != m_hovers.end() ? cIt->second : UINT32_MAX) == aTopicIndex)
         return;
@@ -568,6 +575,15 @@ void PartyDialogueLeader::Update(const double aDelta) noexcept
         std::scoped_lock lock(m_mutex);
         if (!m_snapshot.InConversation || m_speakerFormId != pSpeaker->formID)
         {
+            // The game can go straight from one NPC to the next (1405ef4c0 ends the old talk itself): what was asked for
+            // in the last talk isn't for this one.
+            m_topicVotes.clear();
+            m_skipVotes.clear();
+            m_hovers.clear();
+            m_pendingAction = {};
+            m_leaderHoldsTopic = false;
+            m_leaderHoldsSkip = false;
+            m_snapshot.PickShown = false;
             m_snapshot.InConversation = true;
             m_snapshot.Participants.clear();
             m_speakerFormId = pSpeaker->formID;

@@ -416,6 +416,10 @@ void PartyDialogueMember::TrackMenu() noexcept
 
 void PartyDialogueMember::OnTopicClicked(const uint32_t aTopicIndex) noexcept
 {
+    // The menu still takes clicks while it fades out; someone who steps out doesn't vote.
+    if (m_closingMirror)
+        return;
+
     // The turn on screen, which the clicked index belongs to: the leader's newer snapshot may not be shown yet, and its
     // turn would make this a pick in a list the player hasn't seen (the leader drops it as stale instead).
     const uint32_t cTurn = m_shownSnapshot.TurnSeq;
@@ -472,6 +476,10 @@ void PartyDialogueMember::OnIdle(const bool aIdle) noexcept
 
 void PartyDialogueMember::OnSkip() noexcept
 {
+    // As for topics.
+    if (m_closingMirror)
+        return;
+
     // The line on screen, as for topics.
     const uint32_t cLine = m_shownSnapshot.LineSeq;
 

@@ -58,7 +58,8 @@ struct MenuOpenCloseEventData
 
 using TMenuOpenCloseHandler = uint32_t(void* apSink, const MenuOpenCloseEventData* apEvent, void* apSource);
 
-PartyDialogueMenu* s_instance = nullptr;
+// Set on the UI's thread, read by our update and the debug view.
+std::atomic<PartyDialogueMenu*> s_instance = nullptr;
 bool s_registered = false;
 
 const BSFixedString& GetMenuName() noexcept
