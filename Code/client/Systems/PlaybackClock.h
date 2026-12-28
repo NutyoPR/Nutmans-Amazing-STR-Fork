@@ -36,6 +36,8 @@ struct PlaybackClock
     [[nodiscard]] bool IsRunning() const noexcept { return m_sampleCount > 0; }
     // The owner tick to show now
     [[nodiscard]] double GetRenderTick() const noexcept { return m_renderTick; }
+    // Whether playback has reached something the owner did at that tick
+    [[nodiscard]] bool HasReached(uint64_t aTick) const noexcept;
     [[nodiscard]] double GetTargetDelay() const noexcept { return m_targetDelay; }
     [[nodiscard]] double GetJitter() const noexcept { return m_jitter; }
     [[nodiscard]] double GetSnapshotInterval() const noexcept { return m_snapshotInterval; }
@@ -63,6 +65,9 @@ struct PlaybackClock
     static constexpr double cFullRateAdjustmentError = 50.0;
     // Further off than this, playback jumps instead, catching up at 10% would take seconds. Unrelated to cMaxTargetDelay.
     static constexpr double cSnapThreshold = 250.0;
+    // A tick this far ahead of playback was stamped by another clock, e.g. a previous owner's. Waiting for it would hold
+    // back everything behind it.
+    static constexpr double cMaxLead = 2000.0;
 
 private:
     struct Sample

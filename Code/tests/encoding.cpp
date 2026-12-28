@@ -16,6 +16,10 @@
 #include <Messages/ClientMessageFactory.h>
 #include <Messages/ServerMessageFactory.h>
 #include <Messages/ModMessage.h>
+#include <Messages/NotifyActorValueChanges.h>
+#include <Messages/NotifyHealthChangeBroadcast.h>
+#include <Messages/RequestActorMaxValueChanges.h>
+#include <Messages/RequestDeathStateChange.h>
 #include <Structs/Vector2_NetQuantize.h>
 
 #include <TiltedCore/Math.hpp>
@@ -1125,4 +1129,49 @@ TEST_CASE("Mod message rejects an unknown audience", "[encoding.mod_message]")
     SendModMessageRequest received;
     received.DeserializeRaw(reader);
     REQUIRE(received.Channel.empty());
+}
+
+TEST_CASE("Health and death updates keep the owner's tick", "[encoding.owner_updates]")
+{
+    const auto roundTrip = [](const auto& acMessage)
+    {
+        Buffer buff(1000);
+        Buffer::Writer writer(&buff);
+        acMessage.Serialize(writer);
+
+        Buffer::Reader reader(&buff);
+        uint64_t trash;
+        reader.ReadBits(trash, 8); // pop opcode
+
+        std::decay_t<decltype(acMessage)> received;
+        received.DeserializeRaw(reader);
+        REQUIRE(received == acMessage);
+        REQUIRE(received.Tick == acMessage.Tick);
+    };
+
+    const auto fill = [](auto aMessage)
+    {
+        aMessage.Id = 1234;
+        aMessage.Tick = 1'766'880'000'123;
+        return aMessage;
+    };
+
+    auto values = fill(NotifyActorValueChanges{});
+    values.OwnershipEpoch = 3;
+    values.Values.insert({24, 51.5f});
+    roundTrip(values);
+
+    auto maxValues = fill(RequestActorMaxValueChanges{});
+    maxValues.OwnershipEpoch = 3;
+    maxValues.Values.insert({24, 800.f});
+    roundTrip(maxValues);
+
+    auto health = fill(NotifyHealthChangeBroadcast{});
+    health.DeltaHealth = -12.f;
+    roundTrip(health);
+
+    auto death = fill(RequestDeathStateChange{});
+    death.OwnershipEpoch = 3;
+    death.IsDead = true;
+    roundTrip(death);
 }

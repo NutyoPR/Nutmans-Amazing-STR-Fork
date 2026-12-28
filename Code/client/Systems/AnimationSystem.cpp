@@ -25,9 +25,8 @@ namespace
 // Playback this far behind an action (ms) has more waiting than one a frame can clear, so it catches up
 constexpr uint64_t kMaxActionDelay = 250;
 constexpr uint32_t kMaxCatchUpActions = 16;
-// An action this far ahead of playback (ms) was stamped by another clock, e.g. a previous owner's. Waiting for its tick
-// would hold back everything behind it.
-constexpr uint64_t kMaxActionLead = 2000;
+// An action further ahead of playback than this isn't waited for
+constexpr uint64_t kMaxActionLead = static_cast<uint64_t>(PlaybackClock::cMaxLead);
 constexpr uint64_t kLogInterval = 10000;
 
 bool IsDue(const ActionEvent& acAction, const uint64_t aTick) noexcept

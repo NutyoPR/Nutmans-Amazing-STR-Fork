@@ -292,3 +292,25 @@ TEST_CASE("Playback clock", "[client.playback_clock]")
         REQUIRE(clock.GetJitter() == Approx(0.0));
     }
 }
+
+TEST_CASE("Owner updates wait for playback", "[client.playback_clock]")
+{
+    PlaybackClock clock;
+    // Nothing is shown yet, so there is nothing to wait for
+    REQUIRE(clock.HasReached(5000));
+
+    for (uint64_t i = 0; i <= 180; ++i)
+    {
+        const double cTime = static_cast<double>(i) * cFrameTime;
+        clock.AddSample(cTime + 20.0, 100000 + static_cast<uint64_t>(cTime));
+        clock.Advance(cTime + 20.0);
+    }
+
+    const auto cShown = static_cast<uint64_t>(clock.GetRenderTick());
+    REQUIRE(clock.HasReached(cShown));
+    REQUIRE(clock.HasReached(cShown - 500));
+    // The owner's newest frame has arrived but isn't shown yet
+    REQUIRE_FALSE(clock.HasReached(103000));
+    // Another owner's clock, waiting for it could take forever
+    REQUIRE(clock.HasReached(cShown + 60000));
+}

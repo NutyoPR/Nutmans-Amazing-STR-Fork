@@ -45,6 +45,7 @@ void ActorValueService::OnActorValueChanges(const PacketEvent<RequestActorValueC
     }
 
     NotifyActorValueChanges notify;
+    notify.Tick = message.Tick;
     notify.OwnershipEpoch = message.OwnershipEpoch;
     notify.Id = acMessage.Packet.Id;
     notify.Values = acMessage.Packet.Values;
@@ -72,6 +73,7 @@ void ActorValueService::OnActorMaxValueChanges(const PacketEvent<RequestActorMax
     }
 
     NotifyActorMaxValueChanges notify;
+    notify.Tick = message.Tick;
     notify.OwnershipEpoch = message.OwnershipEpoch;
     notify.Id = message.Id;
     notify.Values = message.Values;
@@ -99,6 +101,7 @@ void ActorValueService::OnHealthChangeBroadcast(const PacketEvent<RequestHealthC
     }
 
     NotifyHealthChangeBroadcast notify;
+    notify.Tick = message.Tick;
     notify.Id = message.Id;
     notify.DeltaHealth = message.DeltaHealth;
 
@@ -128,6 +131,7 @@ void ActorValueService::OnDeathStateChange(const PacketEvent<RequestDeathStateCh
     spdlog::debug("Updating death state {:x}:{}", message.Id, message.IsDead);
 
     NotifyDeathStateChange notify;
+    notify.Tick = message.Tick;
     notify.OwnershipEpoch = message.OwnershipEpoch;
     notify.Id = message.Id;
     notify.IsDead = message.IsDead;
