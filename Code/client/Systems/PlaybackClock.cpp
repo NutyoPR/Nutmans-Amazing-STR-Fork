@@ -3,7 +3,6 @@
 #include <algorithm>
 #include <cmath>
 #include <functional>
-#include <limits>
 
 bool PlaybackClock::AddSample(const double aArrivalTime, const uint64_t aCaptureTick) noexcept
 {
@@ -74,7 +73,6 @@ void PlaybackClock::UpdateEstimates(const double aNewestArrivalTime) noexcept
     std::array<double, cMaxSamples> transits;
     std::array<uint64_t, cMaxSamples> captureTicks;
     size_t count = 0;
-    uint64_t oldestCaptureTick = std::numeric_limits<uint64_t>::max();
     uint64_t newestCaptureTick = 0;
 
     for (size_t i = 0; i < m_sampleCount; ++i)
@@ -86,7 +84,6 @@ void PlaybackClock::UpdateEstimates(const double aNewestArrivalTime) noexcept
         captureTicks[count] = sample.CaptureTick;
         // Includes the network delay and the unknown offset between both clocks, only differences between transits are meaningful
         transits[count++] = sample.ArrivalTime - static_cast<double>(sample.CaptureTick);
-        oldestCaptureTick = std::min(oldestCaptureTick, sample.CaptureTick);
         newestCaptureTick = std::max(newestCaptureTick, sample.CaptureTick);
     }
 
@@ -101,14 +98,16 @@ void PlaybackClock::UpdateEstimates(const double aNewestArrivalTime) noexcept
 
     // Owners send at an even pace while their send rate holds, see RunLocalUpdates
     if (count >= 2)
-        m_snapshotInterval = static_cast<double>(newestCaptureTick - oldestCaptureTick) / static_cast<double>(count - 1);
-
-    // The average takes seconds to notice the owner sending less often, e.g. an NPC leaving combat
-    if (count > cRecentGaps)
     {
-        const auto recentCaptureTick = captureTicks.begin() + cRecentGaps;
-        std::nth_element(captureTicks.begin(), recentCaptureTick, captureTicks.begin() + count, std::greater<>{});
-        m_snapshotInterval = std::max(m_snapshotInterval, static_cast<double>(newestCaptureTick - *recentCaptureTick) / static_cast<double>(cRecentGaps));
+        const auto averageGap = [&](const size_t aGaps)
+        {
+            const size_t cGaps = std::min(aGaps, count - 1);
+            const auto oldest = captureTicks.begin() + cGaps;
+            std::nth_element(captureTicks.begin(), oldest, captureTicks.begin() + count, std::greater<>{});
+            return static_cast<double>(newestCaptureTick - *oldest) / static_cast<double>(cGaps);
+        };
+
+        m_snapshotInterval = std::max(averageGap(cAverageGaps), averageGap(cRecentGaps));
     }
 
     m_targetDelay = std::clamp(m_snapshotInterval + m_jitter + cSafetyMargin, cMinTargetDelay, cMaxTargetDelay);

@@ -188,6 +188,20 @@ TEST_CASE("Playback clock", "[client.playback_clock]")
         REQUIRE(result.StarvedFrames < 25);
     }
 
+    SECTION("Quickly plays closer when the owner starts sending more often")
+    {
+        PlaybackClock clock;
+        uint64_t captureTick = 0;
+        for (; captureTick < 3000; captureTick += 100)
+            clock.AddSample(static_cast<double>(captureTick) + 20.0, captureTick);
+        REQUIRE(clock.GetSnapshotInterval() == Approx(100.0));
+
+        // A third of a second at 60 per second
+        for (const uint64_t cEnd = captureTick + 340; captureTick < cEnd; captureTick += 17)
+            clock.AddSample(static_cast<double>(captureTick) + 20.0, captureTick);
+        REQUIRE(clock.GetSnapshotInterval() == Approx(17.0));
+    }
+
     SECTION("Keeps up with a 60 fps owner whose frame times vary")
     {
         NetworkConditions conditions;
