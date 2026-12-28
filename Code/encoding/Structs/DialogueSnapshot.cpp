@@ -14,7 +14,8 @@ size_t ReadCount(TiltedPhoques::Buffer::Reader& aReader) noexcept
 {
     const uint64_t cCount = Serialization::ReadVarInt(aReader);
     const size_t cSize = aReader.GetBuffer()->GetSize();
-    const size_t cPosition = aReader.GetBytePosition();
+    // Rounded up, a byte that is partly read can't hold another element
+    const size_t cPosition = (aReader.GetBitPosition() + 7) / 8;
     const size_t cLeft = cPosition < cSize ? cSize - cPosition : 0;
     return static_cast<size_t>(std::min<uint64_t>(cCount, cLeft));
 }
