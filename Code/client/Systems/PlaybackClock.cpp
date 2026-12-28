@@ -63,6 +63,12 @@ double PlaybackClock::Advance(const double aNow) noexcept
     return delta;
 }
 
+bool PlaybackClock::HasReached(const uint64_t aTick) const noexcept
+{
+    const double cLead = static_cast<double>(aTick) - m_renderTick;
+    return !IsRunning() || cLead <= 0.0 || cLead > cMaxLead;
+}
+
 void PlaybackClock::UpdateEstimates(const double aNewestArrivalTime) noexcept
 {
     std::array<double, cMaxSamples> transits;

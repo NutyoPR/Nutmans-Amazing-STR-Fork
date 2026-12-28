@@ -1,11 +1,44 @@
 #include <Structs/Vector3_NetQuantize.h>
 #include <TiltedCore/Serialization.hpp>
 
-using TiltedPhoques::Serialization;
+#include <cmath>
+
+namespace
+{
+// Steps per game unit. Whole units aren't enough: someone walking covers 1.3 of them between two snapshots at 60 per
+// second, so they would be shown moving 1 unit, then 2, at a speed that keeps jumping.
+constexpr float cScale = 8.f;
+// One of them for the sign, which leaves room for a million units each way
+constexpr uint32_t cAxisBits = 24;
+constexpr int32_t cMaxSteps = (1 << (cAxisBits - 1)) - 1;
+
+int32_t Quantize(const float aValue) noexcept
+{
+    // Also turns NaN into zero, converting it would be undefined
+    const float cSteps = std::round(aValue * cScale);
+    if (!(std::abs(cSteps) <= static_cast<float>(cMaxSteps)))
+        return cSteps > 0.f ? cMaxSteps : cSteps < 0.f ? -cMaxSteps : 0;
+
+    return static_cast<int32_t>(cSteps);
+}
+
+void WriteAxis(TiltedPhoques::Buffer::Writer& aWriter, const float aValue) noexcept
+{
+    aWriter.WriteBits(static_cast<uint32_t>(Quantize(aValue) + cMaxSteps), cAxisBits);
+}
+
+float ReadAxis(TiltedPhoques::Buffer::Reader& aReader) noexcept
+{
+    uint64_t data = 0;
+    aReader.ReadBits(data, cAxisBits);
+
+    return static_cast<float>(static_cast<int32_t>(data & ((1u << cAxisBits) - 1)) - cMaxSteps) / cScale;
+}
+} // namespace
 
 bool Vector3_NetQuantize::operator==(const Vector3_NetQuantize& acRhs) const noexcept
 {
-    return Pack() == acRhs.Pack();
+    return Quantize(x) == Quantize(acRhs.x) && Quantize(y) == Quantize(acRhs.y) && Quantize(z) == Quantize(acRhs.z);
 }
 
 bool Vector3_NetQuantize::operator!=(const Vector3_NetQuantize& acRhs) const noexcept
@@ -21,51 +54,14 @@ Vector3_NetQuantize& Vector3_NetQuantize::operator=(const glm::vec3& acRhs) noex
 
 void Vector3_NetQuantize::Serialize(TiltedPhoques::Buffer::Writer& aWriter) const noexcept
 {
-    aWriter.WriteBits(Pack(), 64);
+    WriteAxis(aWriter, x);
+    WriteAxis(aWriter, y);
+    WriteAxis(aWriter, z);
 }
 
 void Vector3_NetQuantize::Deserialize(TiltedPhoques::Buffer::Reader& aReader) noexcept
 {
-    uint64_t data;
-    aReader.ReadBits(data, 64);
-
-    Unpack(data);
-}
-
-void Vector3_NetQuantize::Unpack(uint64_t aValue) noexcept
-{
-    int32_t xSign = (aValue & 1) != 0;
-    int32_t ySign = (aValue & 2) != 0;
-    int32_t zSign = (aValue & 4) != 0;
-
-    auto xValue = static_cast<float>((aValue >> 3) & ((1 << 20) - 1));
-    auto yValue = static_cast<float>((aValue >> 23) & ((1 << 20) - 1));
-    auto zValue = static_cast<float>((aValue >> 43) & ((1 << 20) - 1));
-
-    x = xSign ? -xValue : xValue;
-    y = ySign ? -yValue : yValue;
-    z = zSign ? -zValue : zValue;
-}
-
-uint64_t Vector3_NetQuantize::Pack() const noexcept
-{
-    uint64_t data = 0;
-
-    int32_t ix = static_cast<int32_t>(x);
-    int32_t iy = static_cast<int32_t>(y);
-    int32_t iz = static_cast<int32_t>(z);
-
-    data |= (ix < 0) ? 1 : 0;
-    data |= (iy < 0) ? 2 : 0;
-    data |= (iz < 0) ? 4 : 0;
-
-    const uint64_t xVal = std::abs(ix) & ((1 << 20) - 1);
-    const uint64_t yVal = std::abs(iy) & ((1 << 20) - 1);
-    const uint64_t zVal = std::abs(iz) & ((1 << 20) - 1);
-
-    data |= xVal << 3;
-    data |= yVal << 23;
-    data |= zVal << 43;
-
-    return data;
+    x = ReadAxis(aReader);
+    y = ReadAxis(aReader);
+    z = ReadAxis(aReader);
 }

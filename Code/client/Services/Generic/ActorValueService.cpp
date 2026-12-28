@@ -105,6 +105,7 @@ void ActorValueService::OnActorRemoved(const ActorRemovedEvent& acEvent) noexcep
 
 void ActorValueService::OnUpdate(const UpdateEvent& acEvent) noexcept
 {
+    RunPendingOwnerUpdates();
     RunSmallHealthUpdates();
     RunPlayerHealthUpdates();
     RunDownedHealthUpdates();
@@ -134,9 +135,11 @@ void ActorValueService::BroadcastActorValues() noexcept
         RequestActorValueChanges requestValueChanges;
         requestValueChanges.Id = localComponent.Id;
         requestValueChanges.OwnershipEpoch = localComponent.OwnershipEpoch;
+        requestValueChanges.Tick = m_transport.GetClock().GetCurrentTick();
         RequestActorMaxValueChanges requestMaxValueChanges;
         requestMaxValueChanges.Id = localComponent.Id;
         requestMaxValueChanges.OwnershipEpoch = localComponent.OwnershipEpoch;
+        requestMaxValueChanges.Tick = requestValueChanges.Tick;
 
         bool isPlayer = pActor->GetExtension() && pActor->GetExtension()->IsPlayer();
 
@@ -210,6 +213,9 @@ void ActorValueService::OnHealthChange(const HealthChangeEvent& acEvent) noexcep
     RequestHealthChangeBroadcast requestHealthChange;
     requestHealthChange.Id = serverId;
     requestHealthChange.DeltaHealth = acEvent.DeltaHealth;
+    // A hit on someone else's actor isn't on its owner's timeline
+    if (m_world.all_of<LocalComponent>(*hitteeIt))
+        requestHealthChange.Tick = m_transport.GetClock().GetCurrentTick();
 
     m_transport.Send(requestHealthChange);
 
@@ -283,6 +289,7 @@ void ActorValueService::RunPlayerHealthUpdates() noexcept
         RequestActorValueChanges request;
         request.Id = localComponent.Id;
         request.OwnershipEpoch = localComponent.OwnershipEpoch;
+        request.Tick = m_transport.GetClock().GetCurrentTick();
         request.Values.insert({ActorValueInfo::kHealth, cHealth});
         m_transport.Send(request);
         return;
@@ -312,6 +319,7 @@ void ActorValueService::RunDownedHealthUpdates() noexcept
         RequestActorValueChanges request;
         request.Id = localComponent.Id;
         request.OwnershipEpoch = localComponent.OwnershipEpoch;
+        request.Tick = m_transport.GetClock().GetCurrentTick();
         request.Values.insert({ActorValueInfo::kHealth, cHealth});
         m_transport.Send(request);
         spdlog::info("Local NPC {:X} {}, sending its health {:.1f}", pActor->formID, actorValuesComponent.WasDown ? "went down" : "got up", cHealth);
@@ -320,15 +328,7 @@ void ActorValueService::RunDownedHealthUpdates() noexcept
 
 void ActorValueService::RunDeathStateUpdates() noexcept
 {
-    static std::chrono::steady_clock::time_point lastSendTimePoint;
-    constexpr auto cDelayBetweenUpdates = 250ms;
-
-    const auto now = std::chrono::steady_clock::now();
-    if (now - lastSendTimePoint < cDelayBetweenUpdates)
-        return;
-
-    lastSendTimePoint = now;
-
+    // Every frame, so copies fall with the hit that killed the actor. Only a change is sent.
     auto localView = m_world.view<FormIdComponent, LocalComponent>();
 
     for (auto entity : localView)
@@ -350,6 +350,7 @@ void ActorValueService::RunDeathStateUpdates() noexcept
             RequestDeathStateChange requestChange;
             requestChange.Id = localComponent.Id;
             requestChange.OwnershipEpoch = localComponent.OwnershipEpoch;
+            requestChange.Tick = m_transport.GetClock().GetCurrentTick();
             requestChange.IsDead = isDead;
 
             m_transport.Send(requestChange);
@@ -409,7 +410,72 @@ void ApplyOwnerHealth(World& aWorld, const entt::entity aEntity, Actor* apActor,
 }
 } // namespace
 
+template <class T> bool ActorValueService::WaitForPlayback(const T& acMessage) const noexcept
+{
+    const auto entity = Utils::FindEntityByServerId(acMessage.Id);
+    // Nothing of an actor that is still loading is shown, and it spawns with the latest state
+    if (acMessage.Tick == 0 || !entity || m_world.any_of<WaitingFor3D>(*entity) || !m_world.all_of<RemoteComponent>(*entity))
+        return false;
+
+    const auto* pInterpolation = m_world.try_get<InterpolationComponent>(*entity);
+    const auto* pPending = m_world.try_get<PendingOwnerUpdatesComponent>(*entity);
+    if (!pInterpolation || (pInterpolation->Clock.HasReached(acMessage.Tick) && (!pPending || pPending->Updates.empty())))
+        return false;
+
+    m_world.get_or_emplace<PendingOwnerUpdatesComponent>(*entity).Updates.push_back(acMessage);
+    return true;
+}
+
+void ActorValueService::RunPendingOwnerUpdates() noexcept
+{
+    // Collected first, applying one can add or remove components
+    Vector<PendingOwnerUpdatesComponent::Update> due;
+
+    for (auto entity : m_world.view<PendingOwnerUpdatesComponent>())
+    {
+        auto& updates = m_world.get<PendingOwnerUpdatesComponent>(entity).Updates;
+        const auto* pInterpolation = m_world.try_get<InterpolationComponent>(entity);
+
+        while (!updates.empty())
+        {
+            const uint64_t cTick = std::visit([](const auto& acUpdate) { return acUpdate.Tick; }, updates.front());
+            if (pInterpolation && !m_world.any_of<WaitingFor3D>(entity) && !pInterpolation->Clock.HasReached(cTick))
+                break;
+
+            due.push_back(std::move(updates.front()));
+            updates.pop_front();
+        }
+    }
+
+    for (const auto& update : due)
+        std::visit([this](const auto& acUpdate) { Apply(acUpdate); }, update);
+}
+
 void ActorValueService::OnHealthChangeBroadcast(const NotifyHealthChangeBroadcast& acMessage) const noexcept
+{
+    if (!WaitForPlayback(acMessage))
+        Apply(acMessage);
+}
+
+void ActorValueService::OnActorValueChanges(const NotifyActorValueChanges& acMessage) const noexcept
+{
+    if (!WaitForPlayback(acMessage))
+        Apply(acMessage);
+}
+
+void ActorValueService::OnActorMaxValueChanges(const NotifyActorMaxValueChanges& acMessage) const noexcept
+{
+    if (!WaitForPlayback(acMessage))
+        Apply(acMessage);
+}
+
+void ActorValueService::OnDeathStateChange(const NotifyDeathStateChange& acMessage) const noexcept
+{
+    if (!WaitForPlayback(acMessage))
+        Apply(acMessage);
+}
+
+void ActorValueService::Apply(const NotifyHealthChangeBroadcast& acMessage) const noexcept
 {
     Actor* pActor = Utils::GetByServerId<Actor>(acMessage.Id);
     if (!pActor)
@@ -451,7 +517,7 @@ void ActorValueService::OnHealthChangeBroadcast(const NotifyHealthChangeBroadcas
     */
 }
 
-void ActorValueService::OnActorValueChanges(const NotifyActorValueChanges& acMessage) const noexcept
+void ActorValueService::Apply(const NotifyActorValueChanges& acMessage) const noexcept
 {
     const auto entity = OwnershipSystem::AcceptRemoteUpdate(m_world, acMessage.Id, acMessage.OwnershipEpoch);
     const auto* pFormIdComponent = entity ? m_world.try_get<FormIdComponent>(*entity) : nullptr;
@@ -494,7 +560,7 @@ void ActorValueService::OnActorValueChanges(const NotifyActorValueChanges& acMes
     }
 }
 
-void ActorValueService::OnActorMaxValueChanges(const NotifyActorMaxValueChanges& acMessage) const noexcept
+void ActorValueService::Apply(const NotifyActorMaxValueChanges& acMessage) const noexcept
 {
     const auto entity = OwnershipSystem::AcceptRemoteUpdate(m_world, acMessage.Id, acMessage.OwnershipEpoch);
     const auto* pFormIdComponent = entity ? m_world.try_get<FormIdComponent>(*entity) : nullptr;
@@ -531,7 +597,7 @@ void ActorValueService::OnActorMaxValueChanges(const NotifyActorMaxValueChanges&
     }
 }
 
-void ActorValueService::OnDeathStateChange(const NotifyDeathStateChange& acMessage) const noexcept
+void ActorValueService::Apply(const NotifyDeathStateChange& acMessage) const noexcept
 {
     const auto entity = OwnershipSystem::AcceptRemoteUpdate(m_world, acMessage.Id, acMessage.OwnershipEpoch);
     if (!entity)

@@ -1,6 +1,7 @@
 #include <TiltedOnlinePCH.h>
 
 #include <Systems/InterpolationSystem.h>
+#include <Systems/VariableBlending.h>
 #include <Components.h>
 
 #include <AI/AIProcess.h>
@@ -118,7 +119,13 @@ void InterpolationSystem::Update(Actor* apActor, InterpolationComponent& aInterp
 
     apActor->ForcePosition(aInterpolationComponent.Position);
     if (aApplyAnimation)
-        apActor->LoadAnimationVariables(second.Variables);
+    {
+        // Past the second snapshot delta stays at 1, only the position is extrapolated
+        if (apActor->GetExtension()->GraphDescriptorHash == BehaviorVar::GetHumanoidHash())
+            apActor->LoadAnimationVariables(VariableBlending::Blend(first.Variables, second.Variables, delta, VariableBlending::cHumanoidSlots));
+        else
+            apActor->LoadAnimationVariables(second.Variables);
+    }
 
     // The horse behavior enters and leaves locomotion on moveStart/moveStop (ActionMoveStart/ActionMoveStop). Remote horses don't
     // get them through the action sync (why is not verified), so derive them from the synced Speed (first float of the descriptor).

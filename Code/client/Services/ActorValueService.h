@@ -31,7 +31,7 @@ struct Actor;
  * need to be synced immediately.
  *
  * This service is also responsible for syncing the death states of individual actors.
- * The death state is perdiocally checked and compared to cached death states.
+ * Every frame, the death state is compared to the one that was last sent.
  */
 struct ActorValueService
 {
@@ -94,6 +94,21 @@ private:
      * @brief Applies a hit another client landed on the local player.
      */
     void OnNotifyPlayerHit(const NotifyPlayerHit& acMessage) const noexcept;
+
+    /**
+     * @brief Holds back an owner's update until the copy's playback reaches the moment it happened.
+     * @return false if it should be applied right away.
+     */
+    template <class T> [[nodiscard]] bool WaitForPlayback(const T& acMessage) const noexcept;
+    /**
+     * @brief Applies the updates that playback has reached.
+     */
+    void RunPendingOwnerUpdates() noexcept;
+
+    void Apply(const NotifyActorValueChanges& acMessage) const noexcept;
+    void Apply(const NotifyActorMaxValueChanges& acMessage) const noexcept;
+    void Apply(const NotifyHealthChangeBroadcast& acMessage) const noexcept;
+    void Apply(const NotifyDeathStateChange& acMessage) const noexcept;
 
     /**
      * @brief Checks and broadcasts new actor values.

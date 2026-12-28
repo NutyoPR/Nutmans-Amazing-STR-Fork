@@ -14,9 +14,11 @@ struct NotifyActorMaxValueChanges final : ServerMessage
     void SerializeRaw(TiltedPhoques::Buffer::Writer& aWriter) const noexcept override;
     void DeserializeRaw(TiltedPhoques::Buffer::Reader& aReader) noexcept override;
 
-    bool operator==(const NotifyActorMaxValueChanges& acRhs) const noexcept { return Id == acRhs.Id && OwnershipEpoch == acRhs.OwnershipEpoch && Values == acRhs.Values && GetOpcode() == acRhs.GetOpcode(); }
+    bool operator==(const NotifyActorMaxValueChanges& acRhs) const noexcept { return Tick == acRhs.Tick && Id == acRhs.Id && OwnershipEpoch == acRhs.OwnershipEpoch && Values == acRhs.Values && GetOpcode() == acRhs.GetOpcode(); }
 
     uint32_t Id;
     uint32_t OwnershipEpoch{};
     TiltedPhoques::Map<uint32_t, float> Values;
+    // The owner's clock, so copies apply it when they show that moment. 0 applies right away.
+    uint64_t Tick{};
 };

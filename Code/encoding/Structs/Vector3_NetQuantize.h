@@ -2,7 +2,11 @@
 
 using TiltedPhoques::Buffer;
 
-//! Network optimized 3d vector
+/**
+ * @brief A position in 9 bytes, precise to 1/8 of a game unit (about 2 mm).
+ *
+ * Reaches a million units each way, about four times as far as Tamriel does. Anything further is held at the limit.
+ */
 struct Vector3_NetQuantize : glm::vec3
 {
     Vector3_NetQuantize() = default;
@@ -23,13 +27,4 @@ struct Vector3_NetQuantize : glm::vec3
      * @param aReader Reader wrapping the buffer.
      */
     void Deserialize(Buffer::Reader& aReader) noexcept;
-    /**
-     * Packs the vector into a 64 bits representation of the network vector
-     */
-    [[nodiscard]] uint64_t Pack() const noexcept;
-    /**
-     * Unpack a 64 bits representation of a network vector
-     * @param aValue The 64bits representation of a vector.
-     */
-    void Unpack(uint64_t aValue) noexcept;
 };
