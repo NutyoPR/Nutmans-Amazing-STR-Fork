@@ -32,8 +32,8 @@ static TDebugSendAnimationEvent* RealDebugSendAnimationEvent = nullptr;
 bool IsRepeatedScriptAnimation(uint32_t aFormId, const char* acpEventName, bool aFromOtherPlayer) noexcept
 {
     using namespace std::chrono_literals;
-    // The same scene was seen up to 0.6 s apart on two games.
-    constexpr auto cSameStep = 1500ms;
+    // The same scene was seen up to 0.6 s apart on two games. Longer would also swallow an animation that a script repeats.
+    constexpr auto cSameStep = 800ms;
 
     struct PlayedEvent
     {
