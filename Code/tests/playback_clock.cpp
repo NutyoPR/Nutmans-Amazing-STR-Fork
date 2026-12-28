@@ -151,6 +151,18 @@ TEST_CASE("Playback clock", "[client.playback_clock]")
         REQUIRE(static_cast<double>(result.StarvedFrames) < 0.05 * static_cast<double>(result.Frames));
     }
 
+    SECTION("A few very late snapshots do not hold back everything else")
+    {
+        PlaybackClock clock;
+        for (uint64_t i = 0; i < 180; ++i)
+        {
+            const uint64_t cCaptureTick = i * 17;
+            clock.AddSample(static_cast<double>(cCaptureTick) + (i % 10 == 0 ? 80.0 : 20.0), cCaptureTick);
+        }
+
+        REQUIRE(clock.GetJitter() < 1.0);
+    }
+
     SECTION("Plays low rate actors further behind instead of starving them")
     {
         NetworkConditions conditions;
