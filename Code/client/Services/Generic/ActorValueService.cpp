@@ -80,6 +80,8 @@ void ActorValueService::OnDisconnected(const DisconnectedEvent& acEvent) noexcep
 {
     // TODO: this crashes sometimes, no clue why
     m_world.clear<ActorValuesComponent>();
+    // The next session hands out the same server ids again
+    m_smallHealthChanges.clear();
 }
 
 void ActorValueService::OnActorRemoved(const ActorRemovedEvent& acEvent) noexcept
@@ -416,6 +418,13 @@ template <class T> bool ActorValueService::WaitForPlayback(const T& acMessage) c
     // Nothing of an actor that is still loading is shown, and it spawns with the latest state
     if (acMessage.Tick == 0 || !entity || m_world.any_of<WaitingFor3D>(*entity) || !m_world.all_of<RemoteComponent>(*entity))
         return false;
+
+    // From another owner than the one being played back: Apply drops it if it's an old one, and it must not hold up the rest
+    if constexpr (requires { acMessage.OwnershipEpoch; })
+    {
+        if (acMessage.OwnershipEpoch != m_world.get<RemoteComponent>(*entity).OwnershipEpoch)
+            return false;
+    }
 
     const auto* pInterpolation = m_world.try_get<InterpolationComponent>(*entity);
     const auto* pPending = m_world.try_get<PendingOwnerUpdatesComponent>(*entity);
